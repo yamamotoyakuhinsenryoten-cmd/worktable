@@ -105,7 +105,7 @@ export default function Home() {
   const [contextMenuSessionId, setContextMenuSessionId] = useState<
     number | null
   >(null);
-  const [inputMode, setInputMode] = useState<"talk" | "write">("write");
+  const [inputMode, setInputMode] = useState<"talk" | "write">("write"); // 開くたびに「書く」から始める（選択は保存しない）
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
