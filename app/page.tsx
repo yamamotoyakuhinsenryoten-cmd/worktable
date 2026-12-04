@@ -105,7 +105,7 @@ export default function Home() {
   const [contextMenuSessionId, setContextMenuSessionId] = useState<
     number | null
   >(null);
-  const [inputMode, setInputMode] = useState<"talk" | "write">("talk");
+  const [inputMode, setInputMode] = useState<"talk" | "write">("write");
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -1053,17 +1053,9 @@ export default function Home() {
                     : "未判定"}
                 </span>
               )}{" "}
-              {/* 話す／書く：タイトルの右側 */}{" "}
+              {/* 書く／話す：タイトルの右側 */}{" "}
               <div className="flex shrink-0 rounded-lg bg-zinc-100 p-1">
                 {" "}
-                <button
-                  type="button"
-                  onClick={() => setInputMode("talk")}
-                  className={`rounded-md px-3 py-1.5 text-xs ${inputMode === "talk" ? "bg-white font-medium text-zinc-900 shadow-sm" : "text-zinc-500"}`}
-                >
-                  {" "}
-                  話す{" "}
-                </button>{" "}
                 <button
                   type="button"
                   onClick={() => setInputMode("write")}
@@ -1071,6 +1063,14 @@ export default function Home() {
                 >
                   {" "}
                   書く{" "}
+                </button>{" "}
+                <button
+                  type="button"
+                  onClick={() => setInputMode("talk")}
+                  className={`rounded-md px-3 py-1.5 text-xs ${inputMode === "talk" ? "bg-white font-medium text-zinc-900 shadow-sm" : "text-zinc-500"}`}
+                >
+                  {" "}
+                  話す{" "}
                 </button>{" "}
               </div>{" "}
               {/* type／slug：PCのみ表示 */}{" "}
