@@ -432,10 +432,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "メッセージが不正です" }, { status: 400 });
     }
 
-    const messages = (body as { messages: unknown[] }).messages;
+    const receivedMessages = (body as { messages: unknown[] }).messages;
     if (
-      messages.length > 100 ||
-      !messages.every((message): message is ChatMessage =>
+      receivedMessages.length > 100 ||
+      !receivedMessages.every((message): message is ChatMessage =>
         !!message && typeof message === "object" &&
         ["user", "assistant"].includes((message as ChatMessage).role) &&
         typeof (message as ChatMessage).content === "string" &&
@@ -444,6 +444,8 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json({ error: "メッセージが不正です" }, { status: 400 });
     }
+    // 本文のない投稿（写真・動画だけ）はAIに渡さない
+    const messages = receivedMessages.filter((message) => message.content.trim() !== "");
 
     let input: ResponseInputItem[] = messages.map((message) => ({
       role: message.role,
