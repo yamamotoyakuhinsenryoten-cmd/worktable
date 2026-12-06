@@ -1,11 +1,7 @@
 import { google } from "googleapis";
-import sharp from "sharp";
-import convert from "heic-convert";
 
+import { convertToJpeg } from "@/lib/image-convert";
 import { uploadToR2 } from "@/lib/r2";
-
-const MAX_SIZE = 2400;
-const QUALITY = 85;
 
 const auth = new google.auth.GoogleAuth({
   keyFile: "credentials/mountain-book-dyeshop-8fa756f38c7c.json",
@@ -103,35 +99,12 @@ export async function downloadLogMedia(slug: string): Promise<UploadedFile[]> {
       const inputBuffer = Buffer.from(response.data as ArrayBuffer);
       const beforeSize = inputBuffer.length;
 
-      let imageBuffer = inputBuffer;
-
-      // HEIC / HEIF → JPEG
-      if (/\.(heic|heif)$/i.test(file.name)) {
+      // HEIC / HEIF → JPEG、リサイズ・JPEG圧縮
+      const isHeifName = /\.(heic|heif)$/i.test(file.name);
+      if (isHeifName) {
         console.log("  → HEIC/HEIFをJPEGへ変換");
-
-        const converted = await convert({
-          buffer: inputBuffer,
-          format: "JPEG",
-          quality: 1,
-        });
-
-        imageBuffer = Buffer.from(converted);
       }
-
-      // リサイズ・JPEG圧縮
-      imageBuffer = await sharp(imageBuffer)
-        .rotate()
-        .resize({
-          width: MAX_SIZE,
-          height: MAX_SIZE,
-          fit: "inside",
-          withoutEnlargement: true,
-        })
-        .jpeg({
-          quality: QUALITY,
-          mozjpeg: true,
-        })
-        .toBuffer();
+      const imageBuffer = await convertToJpeg(inputBuffer, isHeifName);
 
       const afterSize = imageBuffer.length;
       const reduction = (1 - afterSize / beforeSize) * 100;
