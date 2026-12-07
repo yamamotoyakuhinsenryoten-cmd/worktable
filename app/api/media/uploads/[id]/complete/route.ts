@@ -7,6 +7,16 @@ export const maxDuration = 300;
 
 type RouteContext = { params: Promise<{ id: string }> };
 
+/**
+ * 置き終わった写真・動画を仕上げて、投稿に加える API。
+ *
+ * 1. ID、作業、本文を確かめる
+ * 2. 変換や位置情報の確認をして、投稿に加える
+ * 3. 断った場合も、操作と理由をログに残す
+ *
+ * @example
+ * POST /api/media/uploads/5/complete { clientRequestId, sessionId: null, content: "" } // => { message, session }
+ */
 export async function POST(request: Request, context: RouteContext) {
   try {
     const { id } = await context.params;

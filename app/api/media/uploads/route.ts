@@ -3,6 +3,16 @@ import { cleanupStaleUploads, isClientId, logMediaFailure, MediaError, startUplo
 
 export const runtime = "nodejs";
 
+/**
+ * 写真・動画1個のアップロードを始める API。
+ *
+ * 1. ID、種類、大きさを確かめる
+ * 2. 途中で止まった古いアップロードを片づける
+ * 3. 署名付きURL（または保存済みの結果）を返す
+ *
+ * @example
+ * POST /api/media/uploads { clientRequestId, clientMediaId, kind: "image", size: 1234, … } // => { status: "pending", id, uploadUrl }
+ */
 export async function POST(request: Request) {
   try {
     const body = await request.json();

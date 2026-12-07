@@ -18,12 +18,29 @@ type Message = {
   media?: MediaItem[];
 };
 
+/**
+ * API から受け取った写真・動画の一覧を、画面で使う形にそろえる。
+ *
+ * 1. 配列でなければ空にする
+ * 2. ID を数値にする
+ *
+ * @example
+ * toMediaItems([{ id: "5", kind: "image", … }]); // => [{ id: 5, kind: "image", … }]
+ */
 function toMediaItems(value: unknown): MediaItem[] {
   if (!Array.isArray(value)) return [];
   return value.map((item: MediaItem) => ({ ...item, id: Number(item.id) }));
 }
 
-// AIに渡すのは本文のある投稿の役割と本文だけ（写真・動画の情報は渡さない）
+/**
+ * AI に渡す発言を、本文のある投稿の役割と本文だけにする（写真・動画の情報は渡さない）。
+ *
+ * 1. 本文が空の投稿を外す
+ * 2. 役割と本文だけを残す
+ *
+ * @example
+ * textMessagesForAI([{ role: "user", content: "", media }, { role: "user", content: "メモ" }]); // => [{ role: "user", content: "メモ" }]
+ */
 function textMessagesForAI(messages: Message[]) {
   return messages
     .filter((message) => message.content.trim() !== "")
@@ -435,7 +452,16 @@ export default function Home() {
       console.error(error);
     }
   };
-  // 選んだ写真・動画を、上限の範囲で添付の一覧に積み足す
+  /**
+   * 選んだ写真・動画を、上限の範囲で添付の一覧に積み足す。
+   *
+   * 1. 上限を超える分は、理由を表示して外す
+   * 2. 残りを一覧に足す（写真はその場でプレビューを作る）
+   * 3. 動画は、裏でサムネイルを作って差し替える
+   *
+   * @example
+   * handleAddFiles(event.target.files); // => 添付の一覧が増える
+   */
   const handleAddFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const { accepted, rejected } = selectAttachments(sendableAttachments.length, Array.from(files));
@@ -472,7 +498,16 @@ export default function Home() {
     }));
   };
 
-  // 保存できた投稿を画面に反映する（新しい作業ならそれを開く）
+  /**
+   * 保存できた投稿を画面に反映する（新しい作業なら一覧に足して開く）。
+   *
+   * 1. 作業がまだ画面になければ、先頭に足す
+   * 2. 投稿を足すか、同じ投稿を差し替える
+   * 3. 作業を開いていなければ、その作業を開く
+   *
+   * @example
+   * applyUploadResult(result); // => 会話にサムネイルつきの投稿が出る
+   */
   const applyUploadResult = (result: UploadResult) => {
     const sessionId = Number(result.session.id);
     const message: Message = {
@@ -508,7 +543,16 @@ export default function Home() {
     });
   };
 
-  // 写真・動画を1個ずつ保存し、成功した数と保存先の作業を返す
+  /**
+   * 写真・動画を1個ずつ保存し、成功した数と保存先の作業を返す。
+   *
+   * 1. 1個ずつ送り、終わった数を表示する
+   * 2. 成功した分は一覧から外し、画面に反映する
+   * 3. 失敗した分は、理由をつけて一覧に残す
+   *
+   * @example
+   * await runUploads(items, requestId, "本文", null); // => { succeeded: 2, sessionId: 94 }
+   */
   const runUploads = async (items: Attachment[], requestId: string, content: string, startSessionId: number | null) => {
     let sessionId = startSessionId;
     let succeeded = 0;
@@ -547,7 +591,16 @@ export default function Home() {
     return { succeeded, sessionId };
   };
 
-  // 本文（空でもよい）と写真・動画を1件の投稿として送る
+  /**
+   * 本文（空でもよい）と写真・動画を、1件の投稿として送る。
+   *
+   * 1. 送信のIDを決める（全部失敗した後の送り直しは同じID）
+   * 2. 1個ずつ保存する
+   * 3. 1個でも成功したら本文を消し、失敗分を再送の対象にする
+   *
+   * @example
+   * await handleSendMedia(); // => 投稿が1件でき、入力欄が空になる
+   */
   const handleSendMedia = async () => {
     if (isSending || isAskingAI || sendableAttachments.length === 0) return;
     const requestId = composeRequestId ?? crypto.randomUUID();
@@ -569,7 +622,15 @@ export default function Home() {
     }
   };
 
-  // 失敗した写真・動画を、元の投稿に加えて送り直す
+  /**
+   * 失敗した写真・動画を、元の投稿に加えて送り直す。
+   *
+   * 1. 投稿ができた送信の、失敗した分を集める
+   * 2. 送信ごとに、同じIDで送り直す
+   *
+   * @example
+   * await handleRetryMedia(); // => 元の投稿の写真が増える
+   */
   const handleRetryMedia = async () => {
     if (isSending || isAskingAI) return;
     const failed = attachments.filter((item) => item.status === "failed" && isRetryable(item));
@@ -584,6 +645,16 @@ export default function Home() {
     }
   };
 
+  /**
+   * 開いている写真・動画を、確認のうえで消す。
+   *
+   * 1. 確認を出し、キャンセルなら何もしない
+   * 2. 削除の API を呼び、失敗したら理由を表示する
+   * 3. 画面から消し、空になった本文なしの投稿も消す
+   *
+   * @example
+   * await handleDeleteMedia(); // => 一覧と会話から消える
+   */
   const handleDeleteMedia = async () => {
     if (!viewerItem || isDeletingMedia) return;
     const label = viewerItem.kind === "video" ? "動画" : "写真";

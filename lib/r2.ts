@@ -58,6 +58,15 @@ export async function uploadToR2(
   );
 }
 
+/**
+ * ブラウザから R2 へ直接置くための、署名付きURL（10分有効）を作る。
+ *
+ * 1. 置き先のバケットと名前を決める
+ * 2. 種類と大きさも署名に含めて、違うファイルを置けないようにする
+ *
+ * @example
+ * await createUploadUrl("staging", "tmp/…", "image/jpeg", 1234); // => "https://…?X-Amz-Signature=…"
+ */
 export async function createUploadUrl(bucket: R2Bucket, key: string, contentType: string, contentLength: number) {
   return getSignedUrl(
     getClient(),
@@ -67,6 +76,15 @@ export async function createUploadUrl(bucket: R2Bucket, key: string, contentType
   );
 }
 
+/**
+ * 保存先のファイルの大きさと種類を調べる（ないときは null）。
+ *
+ * 1. R2 にファイルの情報だけを問い合わせる
+ * 2. 404 なら null、それ以外の失敗はそのまま投げる
+ *
+ * @example
+ * await headR2Object("public", "media/….jpg"); // => { size: 234666, contentType: "image/jpeg" }
+ */
 export async function headR2Object(bucket: R2Bucket, key: string) {
   try {
     const result = await getClient().send(new HeadObjectCommand({ Bucket: bucketName(bucket), Key: key }));
@@ -77,6 +95,15 @@ export async function headR2Object(bucket: R2Bucket, key: string) {
   }
 }
 
+/**
+ * 保存先のファイルを読む（範囲を指定すれば、その部分だけ）。
+ *
+ * 1. 範囲があれば Range をつけて R2 から読む
+ * 2. 中身をバイト列で返す
+ *
+ * @example
+ * await readR2Object("public", "media/….mov", { start: 0, end: 16 }); // => Uint8Array(16)
+ */
 export async function readR2Object(bucket: R2Bucket, key: string, range?: { start: number; end: number }) {
   const result = await getClient().send(new GetObjectCommand({
     Bucket: bucketName(bucket),
@@ -87,7 +114,14 @@ export async function readR2Object(bucket: R2Bucket, key: string, range?: { star
   return result.Body.transformToByteArray();
 }
 
-// ファイルがすでにない場合も成功として扱われる
+/**
+ * 保存先のファイルを消す（ファイルがすでにない場合も成功として扱われる）。
+ *
+ * 1. 指定したバケットの、指定した名前のファイルを消す
+ *
+ * @example
+ * await deleteR2Object("public", "media/….jpg"); // => undefined
+ */
 export async function deleteR2Object(bucket: R2Bucket, key: string) {
   await getClient().send(new DeleteObjectCommand({ Bucket: bucketName(bucket), Key: key }));
 }

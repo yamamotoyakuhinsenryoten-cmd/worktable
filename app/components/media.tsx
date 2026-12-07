@@ -42,6 +42,16 @@ function Thumb({ src, kind, alt }: { src: string | null; kind: MediaKind; alt: s
   );
 }
 
+/**
+ * 送信前の添付の一覧（サムネイル、×、失敗の理由、再送ボタン）を表示する。
+ *
+ * 1. 添付をサムネイルで横に並べ、×で外せるようにする
+ * 2. 失敗した分は、理由を表示する
+ * 3. 投稿ができた送信の失敗分には、再送ボタンを出す
+ *
+ * @example
+ * <AttachmentTray items={attachments} retryable={isRetryable} onRemove={remove} onRetry={retry} disabled={false} />
+ */
 export function AttachmentTray({ items, retryable, onRemove, onRetry, disabled }: {
   items: Attachment[];
   retryable: (item: Attachment) => boolean;
@@ -75,6 +85,15 @@ export function AttachmentTray({ items, retryable, onRemove, onRetry, disabled }
   );
 }
 
+/**
+ * 投稿についた写真・動画を、サムネイルの格子で表示する。
+ *
+ * 1. サムネイルだけを読み込んで並べる
+ * 2. タップされたら、その写真・動画を開く
+ *
+ * @example
+ * <MessageMediaGrid media={message.media} onOpen={open} />
+ */
 export function MessageMediaGrid({ media, onOpen }: { media: MediaItem[]; onOpen: (item: MediaItem) => void }) {
   if (media.length === 0) return null;
   return (
@@ -90,6 +109,15 @@ export function MessageMediaGrid({ media, onOpen }: { media: MediaItem[]; onOpen
   );
 }
 
+/**
+ * 作業ごとの写真・動画の一覧を、追加した順に表示する。
+ *
+ * 1. 件数と一覧を表示する（なければ案内の文）
+ * 2. 背景か「閉じる」で閉じる
+ *
+ * @example
+ * <SessionMediaPanel media={activeSessionMedia} onOpen={open} onClose={close} />
+ */
 export function SessionMediaPanel({ media, onOpen, onClose }: { media: MediaItem[]; onOpen: (item: MediaItem) => void; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-[55] flex items-end justify-center bg-black/40 md:items-center md:p-6" role="presentation" onClick={onClose}>
@@ -109,6 +137,15 @@ export function SessionMediaPanel({ media, onOpen, onClose }: { media: MediaItem
   );
 }
 
+/**
+ * 写真を拡大、動画を再生し、削除もできる画面を表示する。
+ *
+ * 1. 開いたときだけ本体を読み込む
+ * 2. 削除の失敗は、理由を表示する
+ *
+ * @example
+ * <MediaViewer item={item} deleting={false} error="" onDelete={remove} onClose={close} />
+ */
 export function MediaViewer({ item, deleting, error, onDelete, onClose }: {
   item: MediaItem;
   deleting: boolean;

@@ -28,6 +28,16 @@ export type UploadTask = {
 
 const THUMB_SIZE = 480;
 
+/**
+ * 動画の最初のほうの1コマから、サムネイルの JPEG を作る（作れなければ null）。
+ *
+ * 1. 動画を読み込み、0.1秒あたりに移る
+ * 2. 長辺480pxの canvas に描く
+ * 3. JPEG にして返す（位置情報などは入らない）
+ *
+ * @example
+ * await createVideoThumbnail(file); // => Blob（image/jpeg）
+ */
 export async function createVideoThumbnail(file: Blob): Promise<Blob | null> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
@@ -103,6 +113,16 @@ async function put(url: string, body: Blob, contentType: string, stage: "upload"
   }
 }
 
+/**
+ * 写真・動画を1個送り、投稿に加わった結果を返す。
+ *
+ * 1. 動画なら、送る前に位置情報を消す
+ * 2. アップロードを始め、署名付きURLへ本体（とサムネイル）を置く
+ * 3. 仕上げを頼み、投稿と作業を受け取る
+ *
+ * @example
+ * await uploadMedia({ kind: "image", file, … }); // => { message: {...}, session: {...} }
+ */
 export async function uploadMedia(task: UploadTask): Promise<UploadResult> {
   const contentType = task.kind === "video" ? videoContentType(task.file) : task.file.type || "application/octet-stream";
   // 動画は送る前に位置情報を消す（元の動画は保存先に置かない）

@@ -40,11 +40,28 @@ type MediaRow = {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * ブラウザで作ったID（UUID の形）として正しいかを確かめる。
+ *
+ * 1. 文字列であることを確かめる
+ * 2. UUID の形に合うかを確かめる
+ *
+ * @example
+ * isClientId("3f2b…-…"); // => true
+ */
 export function isClientId(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
-// ログに鍵や署名付きURLを出さないように伏せる
+/**
+ * ログに出すエラーの文から、鍵や署名付きURLを伏せる。
+ *
+ * 1. R2 の鍵と DB の接続先を「[非表示]」に置き換える
+ * 2. URL を「[URL]」に置き換え、300文字までにする
+ *
+ * @example
+ * sanitizeForLog(new Error("PUT https://…?X-Amz-Signature=…")); // => "PUT [URL]"
+ */
 export function sanitizeForLog(error: unknown) {
   let message = error instanceof Error ? error.message : String(error);
   for (const secret of [process.env.R2_SECRET_ACCESS_KEY, process.env.R2_ACCESS_KEY_ID, process.env.DATABASE_URL]) {
@@ -53,6 +70,15 @@ export function sanitizeForLog(error: unknown) {
   return message.replace(/https?:\/\/\S+/g, "[URL]").slice(0, 300);
 }
 
+/**
+ * 写真・動画の操作の失敗を、操作・段階・理由だけでサーバーのログに残す。
+ *
+ * 1. 操作（保存・削除など）と段階を書く
+ * 2. 理由は、伏せ字にしたエラーの文だけを書く
+ *
+ * @example
+ * logMediaFailure("delete", "r2", error); // => ログに { operation: "delete", stage: "r2", … }
+ */
 export function logMediaFailure(operation: string, stage: string, error: unknown) {
   console.error("Media operation failed", {
     operation,
@@ -76,6 +102,16 @@ function videoExtension(contentType: string) {
   return contentType === "video/quicktime" ? "mov" : "mp4";
 }
 
+/**
+ * 送信の途中で止まった、1時間以上前のアップロードを片づける。
+ *
+ * 1. 古い pending の行を50件まで探す
+ * 2. 仮置きと保存先のファイルを消す
+ * 3. 行を消す（消せなかった分は次の機会に回す）
+ *
+ * @example
+ * await cleanupStaleUploads(); // => { checked: 2, removed: 2 }
+ */
 export async function cleanupStaleUploads() {
   const rows = (await sql`
     SELECT id, object_key, thumb_key, staging_key
@@ -110,6 +146,17 @@ export type StartUploadInput = {
   position: number;
 };
 
+/**
+ * 写真・動画1個のアップロードを始め、置き先の署名付きURLを返す。
+ *
+ * 1. 大きさと順番を確かめる
+ * 2. 同じIDが保存済みなら、その結果を返す（二重にしない）
+ * 3. まだなければ、推測されにくい名前を決めて pending で記録する
+ * 4. 写真は仮置き、動画は保存先への署名付きURLを作る
+ *
+ * @example
+ * await startUpload({ kind: "image", size: 1234, … }); // => { status: "pending", id: 5, uploadUrl: "https://…" }
+ */
 export async function startUpload(input: StartUploadInput) {
   const limitError = sizeLimitError(input.kind, input.size);
   if (limitError) throw new MediaError(limitError, 400);
@@ -206,6 +253,17 @@ export type CompleteUploadInput = {
   content: string;
 };
 
+/**
+ * 置き終わった写真・動画を仕上げ、投稿に加える。
+ *
+ * 1. 写真は変換してサムネイルを作り、仮置きを消す
+ * 2. 動画は位置情報が残っていないかを確かめる
+ * 3. 最初の1個なら作業（必要なら）と投稿を作り、本文も保存する
+ * 4. 写真・動画を ready にして、投稿と作業を返す
+ *
+ * @example
+ * await completeUpload({ id: 5, clientRequestId, sessionId: null, … }); // => { message: { id: 1146, media: [...] }, session: {...} }
+ */
 export async function completeUpload(input: CompleteUploadInput) {
   const rows = (await sql`
     SELECT * FROM message_media WHERE id = ${input.id} AND client_request_id = ${input.clientRequestId}
@@ -271,6 +329,15 @@ export async function completeUpload(input: CompleteUploadInput) {
   return { message: { ...message, media }, session };
 }
 
+/**
+ * 投稿についている写真・動画を、添付した順に返す。
+ *
+ * 1. ready の行だけを、順番どおりに読む
+ * 2. 画面で使う形にして返す
+ *
+ * @example
+ * await listMessageMedia(1146); // => [{ id: 1, kind: "image", objectKey: "media/….jpg", … }]
+ */
 export async function listMessageMedia(messageId: number) {
   const rows = (await sql`
     SELECT * FROM message_media WHERE message_id = ${messageId} AND status = 'ready' ORDER BY position, id
@@ -278,6 +345,16 @@ export async function listMessageMedia(messageId: number) {
   return rows.map(toItem);
 }
 
+/**
+ * 写真・動画を1個消す（保存先のファイルを先に消す）。
+ *
+ * 1. 保存先の本体とサムネイルを消す（失敗したら一覧に残す）
+ * 2. 行を消す
+ * 3. 本文がなく、写真・動画がなくなった投稿は投稿ごと消す
+ *
+ * @example
+ * await deleteMedia(5); // => { deleted: true, messageId: 1147, messageDeleted: true }
+ */
 export async function deleteMedia(id: number) {
   const rows = (await sql`SELECT * FROM message_media WHERE id = ${id} AND status = 'ready'`) as MediaRow[];
   const row = rows[0];

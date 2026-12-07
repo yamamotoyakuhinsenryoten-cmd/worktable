@@ -140,6 +140,16 @@ async function scanOutside(read: ReadRange, fileSize: number, skip: Range[]) {
 }
 
 // 各トラックのサンプル（再生に使う部分）が置かれている範囲を、moov の表から求める
+/**
+ * 動画の各トラックが再生に使う部分（サンプル）の置き場所を、moov の表から求める。
+ *
+ * 1. moov の中のトラックを順に見る
+ * 2. チャンクの位置、サンプルの大きさ、チャンクごとのサンプル数を読む
+ * 3. チャンクごとに、始まりと終わりの位置を並べて返す
+ *
+ * @example
+ * sampleRanges(moovBytes); // => [[28, 1028], [1028, 2028]]
+ */
 export function sampleRanges(moov: Uint8Array): Range[] {
   const ranges: Range[] = [];
   const find = (from: number, to: number, type: string) => childBoxes(moov, from, to).find(box => box.type === type);
@@ -217,6 +227,17 @@ async function zeroedBox(read: ReadRange, box: Box): Promise<Patch> {
   return { offset: box.start, bytes };
 }
 
+/**
+ * 動画の位置情報を、ファイルの長さを変えずに消すための書き換え（場所とバイト列）を作る。
+ *
+ * 1. moov の中の udta と meta を free に変えて0で埋める
+ * 2. 先頭の階層の udta・meta・uuid も同じように埋める
+ * 3. ファイル全体を区切って読み、残った位置情報の写し（meta）も埋める
+ * 4. 再生に使う部分や meta の外に目印があれば、消さずに失敗にする
+ *
+ * @example
+ * await planLocationStrip(read, file.size); // => [{ offset: 21277572, bytes: Uint8Array(14199) }, …]
+ */
 export async function planLocationStrip(read: ReadRange, fileSize: number): Promise<Patch[]> {
   const boxes = await readTopLevelBoxes(read, fileSize);
   const moovBox = findMoov(boxes);
@@ -251,6 +272,16 @@ export async function planLocationStrip(read: ReadRange, fileSize: number): Prom
   return patches.sort((a, b) => a.offset - b.offset);
 }
 
+/**
+ * 保存した動画に、位置情報が残っていないかを確かめる。
+ *
+ * 1. 先頭の階層に udta・meta・uuid がないことを確かめる
+ * 2. moov に udta・meta の箱と目印がないことを確かめる
+ * 3. ファイル全体を区切って読み、目印がないことを確かめる
+ *
+ * @example
+ * await hasNoLocation(read, size); // => true
+ */
 export async function hasNoLocation(read: ReadRange, fileSize: number): Promise<boolean> {
   const boxes = await readTopLevelBoxes(read, fileSize);
   if (boxes.some(box => TOP_LEVEL_STRIP_TYPES.has(box.type))) return false;
@@ -260,6 +291,15 @@ export async function hasNoLocation(read: ReadRange, fileSize: number): Promise<
   return (await scanOutside(read, fileSize, [[moovBox.start, moovBox.start + moovBox.size]])).length === 0;
 }
 
+/**
+ * 元のファイルと書き換えから、位置情報を消した動画を組み立てる（本体はメモリに読まない）。
+ *
+ * 1. 書き換えの前後を、元の Blob の slice でつなぐ
+ * 2. 書き換えの部分だけ、新しいバイト列を差し込む
+ *
+ * @example
+ * applyPatches(file, [{ offset: 8, bytes }]); // => 元と同じ長さの Blob
+ */
 export function applyPatches(source: Blob, patches: Patch[], type = source.type): Blob {
   const parts: BlobPart[] = [];
   let cursor = 0;
