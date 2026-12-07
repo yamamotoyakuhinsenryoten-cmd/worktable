@@ -34,7 +34,11 @@ export async function POST(request: Request) {
     });
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof MediaError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof MediaError) {
+      // 断った理由も、操作と一緒にログに残す
+      logMediaFailure("save", "start_upload", error);
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     logMediaFailure("save", "start_upload", error);
     return NextResponse.json({ error: "アップロードの準備に失敗しました" }, { status: 500 });
   }

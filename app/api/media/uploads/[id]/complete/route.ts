@@ -34,7 +34,11 @@ export async function POST(request: Request, context: RouteContext) {
     });
     return NextResponse.json(result);
   } catch (error) {
-    if (error instanceof MediaError) return NextResponse.json({ error: error.message }, { status: error.status });
+    if (error instanceof MediaError) {
+      // 断った理由（位置情報が残っていた動画など）も、操作と一緒にログに残す
+      logMediaFailure("save", "complete", error);
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     logMediaFailure("save", "complete", error);
     return NextResponse.json({ error: "写真・動画の保存に失敗しました" }, { status: 500 });
   }

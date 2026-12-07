@@ -61,11 +61,22 @@ export async function createVideoThumbnail(file: Blob): Promise<Blob | null> {
   }
 }
 
+// ブラウザで起きた保存の失敗を、決まった値だけサーバーのログに送る（届かなくても送信の結果は変えない）
+function reportFailure(stage: "strip_video" | "upload" | "upload_thumb", reason: string, kind: MediaKind) {
+  void fetch("/api/media/failures", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ stage, reason, kind }),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 async function stripVideoLocation(file: File, contentType: string) {
   try {
     const patches = await planLocationStrip(async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer()), file.size);
     return applyPatches(file, patches, contentType);
   } catch (error) {
+    reportFailure("strip_video", error instanceof LocationStripError ? error.reason : "unreadable", "video");
     if (error instanceof LocationStripError) throw new Error(`${error.message}（保存しませんでした）`);
     throw new Error("動画の位置情報を消せなかったため保存しませんでした");
   }
@@ -78,14 +89,18 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-async function put(url: string, body: Blob, contentType: string) {
+async function put(url: string, body: Blob, contentType: string, stage: "upload" | "upload_thumb", kind: MediaKind) {
   let response: Response;
   try {
     response = await fetch(url, { method: "PUT", body, headers: { "Content-Type": contentType } });
   } catch {
+    reportFailure(stage, "network", kind);
     throw new Error("アップロードの通信に失敗しました");
   }
-  if (!response.ok) throw new Error("アップロードに失敗しました");
+  if (!response.ok) {
+    reportFailure(stage, "rejected", kind);
+    throw new Error("アップロードに失敗しました");
+  }
 }
 
 export async function uploadMedia(task: UploadTask): Promise<UploadResult> {
@@ -107,9 +122,9 @@ export async function uploadMedia(task: UploadTask): Promise<UploadResult> {
   });
 
   if (started.status === "pending") {
-    await put(started.uploadUrl, body, started.uploadContentType);
+    await put(started.uploadUrl, body, started.uploadContentType, "upload", task.kind);
     // サムネイルが置けなくても本体の保存は続ける
-    if (started.thumbUploadUrl && task.thumb) await put(started.thumbUploadUrl, task.thumb, "image/jpeg").catch(() => undefined);
+    if (started.thumbUploadUrl && task.thumb) await put(started.thumbUploadUrl, task.thumb, "image/jpeg", "upload_thumb", task.kind).catch(() => undefined);
   }
 
   return postJson<UploadResult>(`/api/media/uploads/${started.id}/complete`, {
