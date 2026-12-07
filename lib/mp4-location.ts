@@ -1,40 +1,58 @@
 // MP4 / MOV の位置情報を、ファイルの長さを変えずに消す処理（ブラウザとサーバーで共用する）。
-// 本体（mdat）は読まずに、箱の見出しと moov だけを読む。
+// ファイル全体は区切って読み、一度にメモリへ読まない。
 
 export type ReadRange = (start: number, end: number) => Promise<Uint8Array>;
 
 export type Patch = { offset: number; bytes: Uint8Array };
 
+export type LocationStripFailure = "unreadable" | "remaining" | "referenced";
+
 export class LocationStripError extends Error {
-  constructor(message: string) {
+  readonly reason: LocationStripFailure;
+
+  constructor(message: string, reason: LocationStripFailure = "unreadable") {
     super(message);
     this.name = "LocationStripError";
+    this.reason = reason;
   }
 }
 
 type Box = { type: string; start: number; size: number; headerSize: number };
+type Range = [start: number, end: number];
 
 const MAX_MOOV_BYTES = 64 * 1024 * 1024;
 const MAX_TOP_LEVEL_STRIP_BYTES = 16 * 1024 * 1024;
+const MAX_EMBEDDED_META_BYTES = 1024 * 1024;
+const META_SEARCH_WINDOW = 64 * 1024;
+export const SCAN_CHUNK_BYTES = 4 * 1024 * 1024;
+// 区切りの境目で目印が欠けないように、区切りの端を重ねて読む
+export const SCAN_OVERLAP_BYTES = 64;
 const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "edts", "mvex"]);
 const STRIP_TYPES = new Set(["udta", "meta"]);
 const TOP_LEVEL_STRIP_TYPES = new Set(["udta", "meta", "uuid"]);
+const META_CHILDREN = new Set(["hdlr", "keys", "ilst"]);
 const FREE = [0x66, 0x72, 0x65, 0x65];
+const ascii = (text: string) => [...text].map(char => char.charCodeAt(0));
 // 位置情報の目印: ©xyz（udta）、ISO6709 と location（meta の keys）、loci（3GPP）
-const MARKERS = [[0xa9, 0x78, 0x79, 0x7a], ...["ISO6709", "location", "loci"].map(text => [...text].map(char => char.charCodeAt(0)))];
+const MOOV_MARKERS = [[0xa9, 0x78, 0x79, 0x7a], ascii("ISO6709"), ascii("location"), ascii("loci")];
+// 映像・音声の本体では、偶然に一致しにくい長い目印だけを使う
+const BODY_MARKERS = [ascii("ISO6709"), ascii("location")];
 
 function readType(bytes: Uint8Array, offset: number) {
   return String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
 }
 
+function view(bytes: Uint8Array) {
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
 function readBoxHeader(bytes: Uint8Array, offset: number, limit: number, base: number): Box {
   if (offset + 8 > bytes.length) throw new LocationStripError("動画の構造を読めません");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let size = view.getUint32(offset);
+  let size = view(bytes).getUint32(offset);
   let headerSize = 8;
   if (size === 1) {
     if (offset + 16 > bytes.length) throw new LocationStripError("動画の構造を読めません");
-    size = Number(view.getBigUint64(offset + 8));
+    size = Number(view(bytes).getBigUint64(offset + 8));
     headerSize = 16;
   } else if (size === 0) {
     size = limit - (base + offset);
@@ -87,14 +105,15 @@ function stripMoov(moov: Uint8Array) {
   return stripped;
 }
 
-function containsMarker(bytes: Uint8Array) {
-  return MARKERS.some(marker => {
+function findMarkers(bytes: Uint8Array, markers: number[][]) {
+  const found: number[] = [];
+  for (const marker of markers) {
     outer: for (let i = 0; i <= bytes.length - marker.length; i++) {
       for (let j = 0; j < marker.length; j++) if (bytes[i + j] !== marker[j]) continue outer;
-      return true;
+      found.push(i);
     }
-    return false;
-  });
+  }
+  return found;
 }
 
 function findMoov(boxes: Box[]) {
@@ -105,20 +124,129 @@ function findMoov(boxes: Box[]) {
   return moovs[0];
 }
 
+const inside = (position: number, ranges: Range[]) => ranges.some(([start, end]) => position >= start && position < end);
+const overlaps = ([start, end]: Range, ranges: Range[]) => ranges.some(([s, e]) => s < end && e > start);
+
+// moov の外（映像・音声の本体など）を区切って読み、目印の位置を返す
+async function scanOutside(read: ReadRange, fileSize: number, skip: Range[]) {
+  const hits = new Set<number>();
+  for (let offset = 0; offset < fileSize; offset += SCAN_CHUNK_BYTES) {
+    const bytes = await read(offset, Math.min(offset + SCAN_CHUNK_BYTES + SCAN_OVERLAP_BYTES, fileSize));
+    for (const position of findMarkers(bytes, BODY_MARKERS)) {
+      if (!inside(offset + position, skip)) hits.add(offset + position);
+    }
+  }
+  return [...hits].sort((a, b) => a - b);
+}
+
+// 各トラックのサンプル（再生に使う部分）が置かれている範囲を、moov の表から求める
+export function sampleRanges(moov: Uint8Array): Range[] {
+  const ranges: Range[] = [];
+  const find = (from: number, to: number, type: string) => childBoxes(moov, from, to).find(box => box.type === type);
+  const body = (box: Box) => [box.start + box.headerSize, box.start + box.size] as const;
+  const root = readBoxHeader(moov, 0, moov.length, 0);
+  const data = view(moov);
+
+  for (const trak of childBoxes(moov, root.headerSize, root.size).filter(box => box.type === "trak")) {
+    const mdia = find(...body(trak), "mdia");
+    const minf = mdia && find(...body(mdia), "minf");
+    const stbl = minf && find(...body(minf), "stbl");
+    if (!stbl) continue;
+    const stco = find(...body(stbl), "stco");
+    const co64 = find(...body(stbl), "co64");
+    const stsz = find(...body(stbl), "stsz");
+    const stsc = find(...body(stbl), "stsc");
+    if ((!stco && !co64) || !stsz || !stsc) throw new LocationStripError("動画のサンプルの位置を読めません");
+
+    const offsets: number[] = [];
+    const table = (stco ?? co64)!;
+    const chunkCount = data.getUint32(table.start + 12);
+    for (let i = 0; i < chunkCount; i++) {
+      offsets.push(stco ? data.getUint32(stco.start + 16 + i * 4) : Number(data.getBigUint64(co64!.start + 16 + i * 8)));
+    }
+    const fixedSize = data.getUint32(stsz.start + 12);
+    const sampleCount = data.getUint32(stsz.start + 16);
+    const sampleSize = (index: number) => fixedSize || data.getUint32(stsz.start + 20 + index * 4);
+    const entries = Array.from({ length: data.getUint32(stsc.start + 12) }, (_, i) => ({
+      firstChunk: data.getUint32(stsc.start + 16 + i * 12),
+      perChunk: data.getUint32(stsc.start + 20 + i * 12),
+    }));
+
+    let sample = 0;
+    for (let chunk = 0; chunk < offsets.length && sample < sampleCount; chunk++) {
+      const entry = entries.filter(item => item.firstChunk <= chunk + 1).at(-1);
+      if (!entry) throw new LocationStripError("動画のサンプルの位置を読めません");
+      let length = 0;
+      for (let k = 0; k < entry.perChunk && sample < sampleCount; k++, sample++) length += sampleSize(sample);
+      ranges.push([offsets[chunk], offsets[chunk] + length]);
+    }
+  }
+  return ranges;
+}
+
+// 目印を含む、形の正しい meta の箱（いちばん内側）を探す
+async function findEnclosingMeta(read: ReadRange, fileSize: number, position: number): Promise<Box | null> {
+  const windowStart = Math.max(0, position - META_SEARCH_WINDOW);
+  const windowEnd = Math.min(fileSize, position + MAX_EMBEDDED_META_BYTES);
+  const bytes = await read(windowStart, windowEnd);
+  const data = view(bytes);
+
+  for (let p = position - windowStart - 4; p >= 0; p--) {
+    if (readType(bytes, p + 4) !== "meta") continue;
+    const size = data.getUint32(p);
+    if (size < 16 || p + size > bytes.length || windowStart + p + size <= position) continue;
+    // QuickTime の meta は中身がすぐ始まり、ISO の meta は4バイトの版・フラグの後に始まる
+    for (const childStart of [p + 8, p + 12]) {
+      try {
+        const children = childBoxes(bytes, childStart, p + size);
+        if (children.some(child => META_CHILDREN.has(child.type))) {
+          return { type: "meta", start: windowStart + p, size, headerSize: 8 };
+        }
+      } catch {
+        // この位置は meta の箱ではない
+      }
+    }
+  }
+  return null;
+}
+
+async function zeroedBox(read: ReadRange, box: Box): Promise<Patch> {
+  const bytes = new Uint8Array(box.size);
+  bytes.set(await read(box.start, box.start + box.headerSize));
+  neuter(bytes, { ...box, start: 0 });
+  return { offset: box.start, bytes };
+}
+
 export async function planLocationStrip(read: ReadRange, fileSize: number): Promise<Patch[]> {
   const boxes = await readTopLevelBoxes(read, fileSize);
   const moovBox = findMoov(boxes);
-  const moov = new Uint8Array(await read(moovBox.start, moovBox.start + moovBox.size));
+  const original = await read(moovBox.start, moovBox.start + moovBox.size);
+  const moov = new Uint8Array(original);
   stripMoov(moov);
-  if (containsMarker(moov)) throw new LocationStripError("動画の位置情報を消せませんでした");
+  if (findMarkers(moov, MOOV_MARKERS).length > 0) throw new LocationStripError("動画の位置情報を消せませんでした", "remaining");
 
   const patches: Patch[] = [{ offset: moovBox.start, bytes: moov }];
   for (const box of boxes.filter(item => TOP_LEVEL_STRIP_TYPES.has(item.type))) {
-    if (box.size > MAX_TOP_LEVEL_STRIP_BYTES) throw new LocationStripError("動画の位置情報を消せませんでした");
-    const bytes = new Uint8Array(box.size);
-    bytes.set(await read(box.start, box.start + box.headerSize));
-    neuter(bytes, { ...box, start: 0 });
-    patches.push({ offset: box.start, bytes });
+    if (box.size > MAX_TOP_LEVEL_STRIP_BYTES) throw new LocationStripError("動画の位置情報を消せませんでした", "remaining");
+    patches.push(await zeroedBox(read, box));
+  }
+
+  // moov の外に残った写し（iPhone は本体の中に meta の写しを残すことがある）
+  const planned = (): Range[] => patches.map(patch => [patch.offset, patch.offset + patch.bytes.length]);
+  const hits = await scanOutside(read, fileSize, planned());
+  if (hits.length > 0) {
+    const samples = sampleRanges(original);
+    for (const position of hits) {
+      if (inside(position, planned())) continue;
+      const box = await findEnclosingMeta(read, fileSize, position);
+      if (!box) throw new LocationStripError("動画の位置情報を消せませんでした", "remaining");
+      // 再生に使う部分は消さずに失敗にする
+      if (overlaps([box.start, box.start + box.size], samples)) {
+        throw new LocationStripError("動画の再生に使う部分に位置情報があるため、保存しませんでした", "referenced");
+      }
+      if (overlaps([box.start, box.start + box.size], planned())) throw new LocationStripError("動画の構造を読めません");
+      patches.push(await zeroedBox(read, box));
+    }
   }
   return patches.sort((a, b) => a.offset - b.offset);
 }
@@ -128,7 +256,8 @@ export async function hasNoLocation(read: ReadRange, fileSize: number): Promise<
   if (boxes.some(box => TOP_LEVEL_STRIP_TYPES.has(box.type))) return false;
   const moovBox = findMoov(boxes);
   const moov = new Uint8Array(await read(moovBox.start, moovBox.start + moovBox.size));
-  return stripMoov(moov) === 0 && !containsMarker(moov);
+  if (stripMoov(moov) > 0 || findMarkers(moov, MOOV_MARKERS).length > 0) return false;
+  return (await scanOutside(read, fileSize, [[moovBox.start, moovBox.start + moovBox.size]])).length === 0;
 }
 
 export function applyPatches(source: Blob, patches: Patch[], type = source.type): Blob {
