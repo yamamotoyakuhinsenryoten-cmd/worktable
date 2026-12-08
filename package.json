@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start -H 127.0.0.1",
     "lint": "eslint",
-    "test": "node --test"
+    "test": "node --test",
+    "e2e": "npm --prefix e2e test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1146.0",
