@@ -253,7 +253,8 @@ export default function Home() {
             slug: string;
             log_generated: boolean;
           }) => ({
-            id: session.id,
+            // DB の bigint は文字列で届くので、画面では数値にそろえる（送信結果の ID と比べるため）
+            id: Number(session.id),
             title: session.title,
             logType: session.log_type,
             slug: session.slug,
@@ -380,7 +381,8 @@ export default function Home() {
     }
 
     const session: Session = {
-      id: data.session.id,
+      // DB の bigint は文字列で届くので、画面では数値にそろえる
+      id: Number(data.session.id),
       title: data.session.title,
       logType: data.session.log_type,
       slug: data.session.slug,
