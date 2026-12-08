@@ -118,7 +118,7 @@ export async function reopen(page, session, testInfo, baseURL = GOOD_URL) {
   await page.goto(`${baseURL}/`);
   await openSession(page, session, baseURL);
 }
-export const REOPEN_NOTE = "送信直後の画面に写真が出ない不具合（別途報告）があるため、画面の確認は再読み込みして作業を開き直してから行った。";
+export const REOPEN_NOTE = "画面の確認は、再読み込みして作業を開き直してから行った（送信直後の画面は ST-13・ST-14・ST-24 で確認）。";
 
 export function tray(page) {
   return page.getByRole("list", { name: "添付する写真・動画" }).getByRole("listitem");
