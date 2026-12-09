@@ -14,8 +14,17 @@ function pathOf(url) {
   try { return new URL(url).pathname; } catch { return ""; }
 }
 
-/** ブラウザの通信を見て、作ったものを台帳に書く */
-function watchContext(context, pending) {
+/**
+ * ブラウザの通信を見て、作ったものを台帳に書く。
+ * autoTitle が true のテスト（ST-12）だけ、画面が作った日時のタイトルの作業に origin: "auto-title" の印をつける。
+ * 印のある作業は、後始末で「台帳の ID とタイトルの完全一致」と「中の投稿がすべて台帳にある」がそろったときだけ消す。
+ */
+function watchContext(context, pending, autoTitle) {
+  const sessionEntry = session => {
+    const entry = { t: "session", id: Number(session.id), title: session.title };
+    if (autoTitle && !String(session.title).startsWith(TITLE_PREFIX)) entry.origin = "auto-title";
+    return entry;
+  };
   const mediaIdToClient = new Map();
   context.on("request", request => {
     if (request.method() !== "POST" || pathOf(request.url()) !== "/api/media/uploads") return;
@@ -42,7 +51,7 @@ function watchContext(context, pending) {
         if (!data?.message) return;
         record({ t: "message", id: Number(data.message.id), sessionId: Number(data.session.id) });
         if (data.session && !String(data.session.title).startsWith(TITLE_PREFIX)) {
-          record({ t: "session", id: Number(data.session.id), title: data.session.title, note: "送信で作られた作業" });
+          record({ ...sessionEntry(data.session), note: "送信で作られた作業" });
         }
         const clientRequestId = request.postDataJSON()?.clientRequestId;
         for (const m of data.message.media ?? []) {
@@ -54,7 +63,7 @@ function watchContext(context, pending) {
         if (data?.message?.id) record({ t: "message", id: Number(data.message.id), sessionId: Number(data.message.session_id ?? request.postDataJSON()?.sessionId) });
       } else if (p === "/api/sessions") {
         const data = await response.json().catch(() => null);
-        if (data?.session?.id) record({ t: "session", id: Number(data.session.id), title: data.session.title });
+        if (data?.session?.id) record(sessionEntry(data.session));
       }
     })().catch(error => console.error("台帳への記録に失敗しました:", error.message));
     pending.push(job);
@@ -62,10 +71,12 @@ function watchContext(context, pending) {
 }
 
 export const test = base.extend({
+  // 画面が作る日時のタイトルの作業を、後始末の対象として台帳に印をつけるか（ST-12 だけ test.use で true にする）
+  autoTitleSessions: [false, { option: true }],
   // 2つ目の引数は Playwright の fixture の受け渡し（React のフックの規則に当たらないよう provide と呼ぶ）
-  context: async ({ context }, provide) => {
+  context: async ({ context, autoTitleSessions }, provide) => {
     const pending = [];
-    watchContext(context, pending);
+    watchContext(context, pending, autoTitleSessions);
     await provide(context);
     await Promise.allSettled(pending);
   },
@@ -110,15 +121,14 @@ export async function attach(page, names) {
 
 /**
  * 再読み込みして作業を開き直す。
- * 一覧から開いた作業に送った写真・動画が、送信直後の画面に出ない不具合（作業の ID が文字列と数値で食い違う）があるため、
- * 送信直後の表示が確認の目的でないケースでは、開き直してから画面を確かめる（備考に書く）。
+ * 送信直後の表示が確認の目的でないケースでは、保存された結果を開き直してから画面で確かめる（備考に書く）。
  */
 export async function reopen(page, session, testInfo, baseURL = GOOD_URL) {
   if (testInfo && !testInfo.annotations.some(a => a.description?.startsWith(REOPEN_NOTE))) testInfo.annotations.push({ type: "note", description: REOPEN_NOTE });
   await page.goto(`${baseURL}/`);
   await openSession(page, session, baseURL);
 }
-export const REOPEN_NOTE = "画面の確認は、再読み込みして作業を開き直してから行った（送信直後の画面は ST-13・ST-14・ST-24 で確認）。";
+export const REOPEN_NOTE = "画面の確認は、再読み込みして作業を開き直してから行った（送信直後の画面は ST-13・ST-14・ST-24・ST-26 で確認）。";
 
 export function tray(page) {
   return page.getByRole("list", { name: "添付する写真・動画" }).getByRole("listitem");

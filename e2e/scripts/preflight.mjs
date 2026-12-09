@@ -1,7 +1,7 @@
 // 実行前の確認: ポートの空き、同じプロジェクトの next build / next start が動いていないか
 import { execFileSync } from "node:child_process";
 import net from "node:net";
-import { BAD_R2_PORT, GOOD_PORT, ROOT_DIR } from "../support/env.mjs";
+import { BAD_R2_PORT, GOOD_PORT, LOCAL_START_PORT, ROOT_DIR } from "../support/env.mjs";
 
 function portInUse(port) {
   return new Promise(resolve => {
@@ -25,7 +25,7 @@ function nodeProcesses() {
 export async function preflight() {
   const problems = [];
   const notes = [];
-  for (const port of [GOOD_PORT, BAD_R2_PORT]) {
+  for (const port of [GOOD_PORT, BAD_R2_PORT, LOCAL_START_PORT]) {
     if (await portInUse(port)) problems.push(`ポート${port}がすでに使われています`);
   }
   const root = ROOT_DIR.toLowerCase().replace(/\//g, "\\");

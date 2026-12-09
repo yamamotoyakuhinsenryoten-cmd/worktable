@@ -2,6 +2,8 @@
 //   node scripts/cleanup.mjs        … 消す対象を一覧にするだけ（何も消さない）
 //   node scripts/cleanup.mjs --yes  … 一覧のとおりに消す（初回の了承もここで記録する）
 // 台帳にないものは、タイトルが [E2E-PW] でも消さず、報告だけする。
+// ST-12 で画面が作った日時のタイトルの作業（台帳の印 origin: "auto-title"）は、
+// 台帳の ID とタイトルの完全一致、中の投稿がすべて台帳にあることがそろったときだけ消す。初回は別に了承を待つ。
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,19 +13,23 @@ import { head, removeExact } from "../support/r2.mjs";
 import { LEDGER_FILE, readLedger, record } from "../support/ledger.mjs";
 
 export const APPROVED_FILE = path.join(STATE_DIR, "cleanup-approved");
+export const APPROVED_AUTO_FILE = path.join(STATE_DIR, "cleanup-approved-auto-title");
 const PLAN_FILE = path.join(STATE_DIR, "cleanup-plan.txt");
 
 /** 台帳と DB・R2 を照らし合わせて、消す対象と、消さずに報告するものを作る */
 export async function buildPlan() {
   const entries = readLedger();
-  const sessions = new Map(); // id -> title
+  const sessions = new Map(); // id -> { title, autoTitle }
   const messageIds = new Set();
   const requestIds = new Set();
   const mediaIntents = new Map(); // clientMediaId -> clientRequestId
   const mediaKeys = new Map(); // clientMediaId -> {objectKey, thumbKey, stagingKey}
 
   for (const e of entries) {
-    if (e.t === "session") sessions.set(Number(e.id), e.title);
+    if (e.t === "session") {
+      const prev = sessions.get(Number(e.id));
+      sessions.set(Number(e.id), { title: e.title, autoTitle: e.origin === "auto-title" || (prev?.autoTitle && prev.title === e.title) });
+    }
     if (e.t === "message") messageIds.add(Number(e.id));
     if (e.t === "media-intent" || e.t === "media") {
       requestIds.add(e.clientRequestId);
@@ -39,7 +45,7 @@ export async function buildPlan() {
     }
   }
 
-  const plan = { mediaRows: [], r2: [], messages: [], sessions: [], skipped: [], unlisted: [] };
+  const plan = { mediaRows: [], r2: [], messages: [], sessions: [], autoSessions: [], skipped: [], unlisted: [] };
   const r2Seen = new Set();
   const addR2 = async (bucket, key, why) => {
     if (!key || r2Seen.has(`${bucket}:${key}`)) return;
@@ -107,13 +113,19 @@ export async function buildPlan() {
     plannedMessageIds.add(Number(row.id));
   }
 
-  // 作業（台帳の ID で、タイトルが [E2E-PW] で始まり、中の投稿がすべて消す対象のもの）
-  for (const [id, ledgerTitle] of sessions) {
+  // 作業（台帳の ID とタイトルが完全一致し、中の投稿がすべて消す対象のもの）
+  //   ふつうの作業: タイトルが [E2E-PW] で始まること
+  //   印のある作業（ST-12 で画面が作った日時のタイトル）: タイトルの形は問わず、台帳のタイトルとの完全一致だけを見る
+  for (const [id, { title: ledgerTitle, autoTitle }] of sessions) {
     const rows = await sql`SELECT id, title FROM sessions WHERE id = ${id}`;
     const row = rows[0];
     if (!row) continue;
-    if (!row.title.startsWith(TITLE_PREFIX) || row.title !== ledgerTitle) {
-      plan.skipped.push(`sessions id=${id}: タイトルが台帳と違うか [E2E-PW] で始まらないので消さない（「${row.title}」）`);
+    if (row.title !== ledgerTitle) {
+      plan.skipped.push(`sessions id=${id}: タイトルが台帳と違うので消さない（「${row.title}」）`);
+      continue;
+    }
+    if (!autoTitle && !row.title.startsWith(TITLE_PREFIX)) {
+      plan.skipped.push(`sessions id=${id}: [E2E-PW] で始まらず、ST-12 の印もないので消さない（「${row.title}」）`);
       continue;
     }
     const inside = await sql`SELECT id FROM messages WHERE session_id = ${id}`;
@@ -122,7 +134,7 @@ export async function buildPlan() {
       plan.skipped.push(`sessions id=${id}: 台帳にない投稿（${foreign.map(m => m.id).join(",")}）があるので消さない`);
       continue;
     }
-    plan.sessions.push({ id, title: row.title });
+    (autoTitle ? plan.autoSessions : plan.sessions).push({ id, title: row.title });
   }
 
   // 報告だけ: 台帳にない [E2E-PW] の作業（ここで見るだけで、消さない）
@@ -142,6 +154,10 @@ export function formatPlan(plan) {
   for (const m of plan.messages) lines.push(`  id=${m.id} session_id=${m.sessionId}`);
   lines.push(`sessions の行（${plan.sessions.length}）`);
   for (const s of plan.sessions) lines.push(`  id=${s.id} ${s.title}`);
+  if (plan.autoSessions.length) {
+    lines.push(`日時のタイトルの作業（ST-12 で画面が作ったもの。台帳の ID・タイトルの完全一致、中の投稿がすべて台帳にある）（${plan.autoSessions.length}）`);
+    for (const s of plan.autoSessions) lines.push(`  id=${s.id} ${s.title}`);
+  }
   if (plan.skipped.length) {
     lines.push(`消さないもの（${plan.skipped.length}）`);
     for (const s of plan.skipped) lines.push(`  ${s}`);
@@ -165,7 +181,7 @@ export async function executePlan(plan) {
   for (const m of plan.messages) {
     try { await sql`DELETE FROM messages WHERE id = ${m.id} AND session_id = ${m.sessionId}`; } catch (error) { errors.push(`messages ${m.id}: ${error.message}`); }
   }
-  for (const s of plan.sessions) {
+  for (const s of [...plan.sessions, ...(plan.autoSessions ?? [])]) {
     try { await sql`DELETE FROM sessions WHERE id = ${s.id} AND title = ${s.title}`; } catch (error) { errors.push(`sessions ${s.id}: ${error.message}`); }
   }
   return errors;
@@ -173,12 +189,13 @@ export async function executePlan(plan) {
 
 /**
  * 後始末を行う。了承前（初回）は一覧を出すだけ。
- * @returns {Promise<{executed: boolean, errors: string[]}>}
+ * 日時のタイトルの作業は、別の了承（初回）があるまで消さずに残し、waiting に数える。
+ * @returns {Promise<{executed: boolean, errors: string[], waiting: number}>}
  */
 export async function cleanup({ yes = false, quiet = false } = {}) {
   if (!existsSync(LEDGER_FILE)) {
     if (!quiet) console.log("台帳がありません。後始末するものはありません。");
-    return { executed: false, errors: [] };
+    return { executed: false, errors: [], waiting: 0 };
   }
   const plan = await buildPlan();
   const text = formatPlan(plan);
@@ -191,15 +208,22 @@ export async function cleanup({ yes = false, quiet = false } = {}) {
   if (!approved) {
     console.log("\n初回のため、まだ何も消していません。一覧を確認して、よければ次を実行してください:");
     console.log("  npm --prefix e2e run cleanup -- --yes");
-    return { executed: false, errors: [] };
+    return { executed: false, errors: [], waiting: plan.autoSessions.length };
   }
 
-  const errors = await executePlan(plan);
+  const autoApproved = yes || existsSync(APPROVED_AUTO_FILE);
+  const waiting = autoApproved ? 0 : plan.autoSessions.length;
+  const errors = await executePlan(autoApproved ? plan : { ...plan, autoSessions: [] });
   if (yes && !existsSync(APPROVED_FILE)) writeFileSync(APPROVED_FILE, `approved ${new Date().toISOString()}\n`);
+  if (yes && plan.autoSessions.length && !existsSync(APPROVED_AUTO_FILE)) writeFileSync(APPROVED_AUTO_FILE, `approved ${new Date().toISOString()}\n`);
+  if (waiting) {
+    console.log(`\n日時のタイトルの作業（${waiting}）は、初回のため消していません。一覧を確認して、よければ次を実行してください:`);
+    console.log("  npm --prefix e2e run cleanup -- --yes");
+  }
 
   // 消し終わったか確かめ、残りがなければ台帳を保管に回す
   const after = await buildPlan();
-  const remaining = after.r2.length + after.mediaRows.length + after.messages.length + after.sessions.length;
+  const remaining = after.r2.length + after.mediaRows.length + after.messages.length + after.sessions.length + after.autoSessions.length;
   if (errors.length === 0 && remaining === 0) {
     renameSync(LEDGER_FILE, path.join(STATE_DIR, `ledger-done-${Date.now()}.jsonl`));
     console.log("\n後始末が終わりました（台帳は保管に回しました）。");
@@ -207,8 +231,8 @@ export async function cleanup({ yes = false, quiet = false } = {}) {
     console.log(`\n消せなかったもの: ${errors.length} 件、残り: ${remaining} 件。台帳は残しています。`);
     for (const e of errors) console.log(`  ${e}`);
   }
-  if (after.skipped.length || after.unlisted.length) console.log(formatPlan({ ...after, r2: [], mediaRows: [], messages: [], sessions: [] }));
-  return { executed: true, errors };
+  if (after.skipped.length || after.unlisted.length) console.log(formatPlan({ ...after, r2: [], mediaRows: [], messages: [], sessions: [], autoSessions: [] }));
+  return { executed: true, errors, waiting };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

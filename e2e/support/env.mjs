@@ -14,6 +14,8 @@ export const GOOD_PORT = 3100;
 export const BAD_R2_PORT = 3101;
 export const GOOD_URL = `http://127.0.0.1:${GOOD_PORT}`;
 export const BAD_R2_URL = `http://127.0.0.1:${BAD_R2_PORT}`;
+// ST-102 で package.json の start スクリプト（next start -H 127.0.0.1）を、そのまま立てるポート
+export const LOCAL_START_PORT = 3102;
 // 2つ目のサーバーで使う、わざと間違えた R2 のシークレットアクセスキー（本物ではない）
 export const WRONG_R2_SECRET = "E2E-WRONG-SECRET-0000000000000000000000000000000000";
 
@@ -36,4 +38,10 @@ export function env() {
 
 export function mediaUrl(key) {
   return `${env().NEXT_PUBLIC_MEDIA_BASE_URL.replace(/\/+$/, "")}/${key}`;
+}
+
+/** 公開版の URL（ST-69 だけが使う。なければ null） */
+export function publicUrl() {
+  const value = process.env.E2E_PUBLIC_URL || env().E2E_PUBLIC_URL;
+  return value ? value.replace(/\/+$/, "") : null;
 }

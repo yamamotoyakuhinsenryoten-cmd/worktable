@@ -1,5 +1,5 @@
 // 添付（積み足し、×、上限、画面幅、「話す」）
-import { test, expect, file, reopen, openSession, attach, tray, sendButton, input, sendAndWait, dbMessages, mediaCountButton, collectRequestIds } from "../support/fixtures.mjs";
+import { test, expect, file, reopen, openSession, attach, tray, sendButton, input, sendAndWait, dbMessages, mediaCountButton, collectRequestIds, note } from "../support/fixtures.mjs";
 
 test("ST-05 2回に分けた添付が積み足され、×で外した分は送られない", async ({ page, createSession }, testInfo) => {
   const session = await createSession("ST-05");
@@ -87,15 +87,12 @@ for (const [id, width] of [["ST-13", 767], ["ST-14", 768]]) {
     await (await chooser).setFiles([file("photo-04.jpg")]);
     await expect(tray(page)).toHaveCount(1);
     await sendAndWait(page);
-    // 期待結果「保存されてサムネイルが出る」: 送信直後の画面で確かめる（出なければ不合格。続けて保存は確かめる）
-    await expect.soft(page.getByRole("button", { name: "写真を拡大" }), "送信直後の画面にサムネイルが出ない").toHaveCount(1, { timeout: 10_000 });
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await reopen(page, session, testInfo);
-    await page.setViewportSize({ width, height: 800 });
+    // 期待結果「保存されてサムネイルが出る」: 送信直後の画面（再読み込みなし）で確かめる
+    note(testInfo, "送信直後の画面を、再読み込みせずに確認した");
     const thumb = page.getByRole("button", { name: "写真を拡大" });
     await expect(thumb).toHaveCount(1);
-    await expect(thumb.locator("img")).toHaveJSProperty("complete", true);
-    expect(await thumb.locator("img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await expect.poll(() => thumb.locator("img").evaluate(img => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+    await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（1件）");
     const messages = await dbMessages(session.id);
     expect(messages).toHaveLength(1);
     expect(messages[0].media).toHaveLength(1);

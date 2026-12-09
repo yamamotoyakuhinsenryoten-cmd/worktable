@@ -1,7 +1,9 @@
 // 通信の失敗、再送、中断、応答の喪失（失敗は page.route と通信オフで再現する）
-import { test, expect, reopen, openSession, attach, tray, input, sendAndWait, sendButton, dbMessages, dbMediaByRequest, collectRequestIds, mediaCountButton, note } from "../support/fixtures.mjs";
+import { test, expect, openSession, attach, tray, input, sendAndWait, sendButton, dbMessages, dbMediaByRequest, collectRequestIds, mediaCountButton, note } from "../support/fixtures.mjs";
 
 const RETRY = "失敗した分を同じ投稿に再送";
+// 会話の中の、写真が並ぶ投稿（投稿ごとに1つの一覧）
+const photoGroups = page => page.locator("main ul").filter({ has: page.getByRole("button", { name: "写真を拡大" }) });
 
 test("ST-24 1枚目の完了後に通信が切れると、完了分は保存され未完了分は再送つきで残り、再送で同じ投稿に入る", async ({ page, context, createSession }, testInfo) => {
   note(testInfo, "通信のオフは Chrome の通信オフ（context.setOffline）で再現");
@@ -20,10 +22,12 @@ test("ST-24 1枚目の完了後に通信が切れると、完了分は保存さ�
   await sendButton(page).click();
   await expect(page.getByRole("button", { name: RETRY })).toBeVisible({ timeout: 120_000 });
   await expect(tray(page)).toHaveCount(2);
-  // 期待結果「本文は会話か入力欄に表示されたまま」: 送信直後の画面で確かめる（出なければ不合格。続けて再送を確かめる）
+  // 期待結果「本文は会話か入力欄に表示されたまま」: 送信直後の画面（再読み込みなし）で確かめる
+  note(testInfo, "通信が切れた後と再送の後の画面を、再読み込みせずに確認し、そのあと手順5の再読み込みをした");
   const shown = page.locator("main").getByText("ST-24 本文");
   const inInput = await input(page).inputValue();
-  await expect.soft(inInput === "ST-24 本文" ? input(page) : shown, "本文が会話にも入力欄にも表示されていない").toBeVisible({ timeout: 10_000 });
+  await expect(inInput === "ST-24 本文" ? input(page) : shown, "本文が会話にも入力欄にも表示されていない").toBeVisible();
+  await expect(page.getByRole("button", { name: "写真を拡大" })).toHaveCount(1);
   let messages = await dbMessages(session.id);
   expect(messages).toHaveLength(1);
   expect(messages[0].media.filter(m => m.status === "ready")).toHaveLength(1);
@@ -31,6 +35,12 @@ test("ST-24 1枚目の完了後に通信が切れると、完了分は保存さ�
   await context.setOffline(false);
   await page.getByRole("button", { name: RETRY }).click();
   await expect(tray(page)).toHaveCount(0, { timeout: 120_000 });
+  // 再送の直後（再読み込みなし）: 本文の投稿に写真が3枚
+  await expect(page.locator("main").getByText("ST-24 本文")).toBeVisible();
+  await expect(photoGroups(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "写真を拡大" })).toHaveCount(3);
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（3件）");
+  // 手順5: 再読み込み
   await page.reload();
   await openSession(page, session);
   await expect(page.locator("main").getByText("ST-24 本文")).toBeVisible();
@@ -85,7 +95,16 @@ test("ST-26 3枚のうち1枚だけ失敗させ、遮断を解いて再送する
   messages = await dbMessages(session.id);
   expect(messages).toHaveLength(1);
   expect(messages[0].media.map(m => m.status)).toEqual(["ready", "ready", "ready"]);
-  await reopen(page, session, testInfo);
+
+  // 「会話」の画面を、再読み込みせずに見る（見えた数を備考に残してから判定する）
+  const thumbs = page.getByRole("button", { name: "写真を拡大" });
+  await expect.poll(() => thumbs.count(), { timeout: 15_000 }).toBe(3).catch(() => {});
+  const groups = await photoGroups(page).count();
+  const shown = await thumbs.count();
+  const listed = await mediaCountButton(page).getAttribute("aria-label").catch(() => null) ?? await mediaCountButton(page).innerText();
+  note(testInfo, `再送の後の「会話」の画面（再読み込みなし）: 写真のある投稿 ${groups}件、写真 ${shown}枚、上部の表示「${listed}」`);
+  expect(groups).toBe(1);
+  expect(shown).toBe(3);
   await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（3件）");
 });
 

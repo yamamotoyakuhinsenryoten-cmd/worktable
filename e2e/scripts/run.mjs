@@ -23,8 +23,8 @@ if (problems.length > 0) {
 // 前回の台帳が残っていれば、先に片づける（了承前なら一覧だけ出して止める）
 if (existsSync(LEDGER_FILE)) {
   console.log("前回の台帳が残っています。");
-  const { executed, errors } = await cleanup({ quiet: true });
-  if (!executed || errors.length) {
+  const { executed, errors, waiting } = await cleanup({ quiet: true });
+  if (!executed || errors.length || waiting) {
     console.error("前回の後始末が済んでいないため止めます。");
     process.exit(3);
   }

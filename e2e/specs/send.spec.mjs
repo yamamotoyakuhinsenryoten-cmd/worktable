@@ -1,6 +1,7 @@
 // 送信、保存、一覧、拡大・再生、読み込み
 import sharp from "sharp";
-import { test, expect, reopen, openSession, attach, tray, input, sendAndWait, dbMessages, mediaCountButton, UUID_KEY } from "../support/fixtures.mjs";
+import { test, expect, reopen, openSession, attach, tray, input, sendAndWait, dbMessages, mediaCountButton, note, UUID_KEY } from "../support/fixtures.mjs";
+import { sql } from "../support/db.mjs";
 import { openPanel, closePanel, openFromPanel, expectImageShown, expectVideoPlays, deleteFromViewer } from "../support/media-helpers.mjs";
 import { mediaUrl } from "../support/env.mjs";
 import { head, read } from "../support/r2.mjs";
@@ -168,4 +169,101 @@ test("ST-99 サムネイルの名前は推測されにくく位置情報がな�
     expect(await head("public", m.thumb_key)).toBeNull();
   }
   expect(await dbMessages(session.id)).toHaveLength(0);
+});
+
+test("ST-02 写真20枚を1回で送ると、20件すべてが保存され、一覧が20増える", async ({ page, createSession }) => {
+  const session = await createSession("ST-02");
+  await openSession(page, session);
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（0件）");
+  const photos = Array.from({ length: 20 }, (_, i) => `photo-${String(i + 1).padStart(2, "0")}.jpg`);
+  await attach(page, photos);
+  await expect(tray(page)).toHaveCount(20);
+  await sendAndWait(page);
+  await expect(tray(page)).toHaveCount(0);
+
+  // 送信直後の画面（再読み込みなし）で、一覧が20増えている
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（20件）");
+  const panel = await openPanel(page);
+  await expect(panel.getByRole("button", { name: "写真を拡大" })).toHaveCount(20);
+  await closePanel(page);
+
+  const messages = await dbMessages(session.id);
+  expect(messages).toHaveLength(1);
+  expect(messages[0].media).toHaveLength(20);
+  expect(messages[0].media.every(m => m.kind === "image" && m.status === "ready")).toBe(true);
+  for (const m of messages[0].media) expect(await head("public", m.object_key), m.object_key).not.toBeNull();
+});
+
+test("ST-22 slug が空の新しい作業に写真を送ると、slug を求められずに保存されてサムネイルが出る", async ({ page, createSession }) => {
+  const session = await createSession("ST-22");
+  const [before] = await sql`SELECT slug FROM sessions WHERE id = ${session.id}`;
+  expect(before.slug).toBe("");
+  await openSession(page, session);
+  const dialogs = [];
+  page.on("dialog", async d => { dialogs.push(d.message()); await d.dismiss(); });
+  const driveCalls = [];
+  page.on("request", r => { if (/\/api\/(drive|log)(\/|\?|$)/.test(new URL(r.url()).pathname)) driveCalls.push(r.url()); });
+
+  await attach(page, ["photo-09.jpg"]);
+  await sendAndWait(page);
+  await expect(tray(page)).toHaveCount(0);
+  const thumb = page.getByRole("button", { name: "写真を拡大" });
+  await expect(thumb).toHaveCount(1);
+  await expect.poll(() => thumb.locator("img").evaluate(img => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+
+  // slug の入力を求められていない: 確認の窓が出ず、slug についての知らせも出ず、slug は空のまま
+  expect(dialogs).toEqual([]);
+  await expect(page.getByRole("alert").filter({ hasText: /slug/i })).toHaveCount(0);
+  await expect(page.getByPlaceholder("slug")).toHaveValue("");
+  expect(driveCalls).toEqual([]);
+  const [after] = await sql`SELECT slug FROM sessions WHERE id = ${session.id}`;
+  expect(after.slug).toBe("");
+  const messages = await dbMessages(session.id);
+  expect(messages).toHaveLength(1);
+  expect(messages[0].media.map(m => m.status)).toEqual(["ready"]);
+});
+
+// AC-13「終わった数／11 が分かる表示があり、終わった数が増えていく」。
+// 全部終わると進み具合の表示は消えて完了の表示に切り替わる。「11にする」と「表示を消す」は React が1回の更新にまとめるため、11／11 は描かれない（アプリの不具合ではない）。
+// 判定: 「n／11」が 0 から 10 まで減らずに増えていき、そのあと表示が消えて、11個（写真10＋動画1）が DB と画面にそろう。
+test("ST-23 写真10枚と動画1本を送ると、「送信中：n／11」が 0／11 から 10／11 まで増えていき、表示が消えて11個がそろう", async ({ page, createSession }, testInfo) => {
+  note(testInfo, "11/11 は、完了の表示に切り替わるため、描かれない（React が更新をまとめる）。表示が増えていくことと、11枚がそろうことを確認。実機での進み方は、人が確認する");
+  note(testInfo, "表示の移り変わりを画面の変化の監視（MutationObserver）で記録。見落とさないよう R2 への PUT を1件ずつ 300ms 遅らせた");
+  const session = await createSession("ST-23");
+  await openSession(page, session);
+  await page.route(url => /r2\.cloudflarestorage\.com/.test(url.href), async route => {
+    if (route.request().method() === "PUT") await new Promise(resolve => setTimeout(resolve, 300));
+    return route.continue();
+  });
+  const photos = Array.from({ length: 10 }, (_, i) => `photo-${String(i + 1).padStart(2, "0")}.jpg`);
+  await attach(page, [...photos, "video-1.mp4"]);
+  await expect(tray(page)).toHaveCount(11);
+  await page.evaluate(() => {
+    const seen = [];
+    window.__e2eProgress = seen;
+    const check = () => {
+      const m = document.body.innerText.match(/写真・動画を送信中：(\d+)／(\d+)/);
+      const text = m ? `${m[1]}/${m[2]}` : null;
+      if (text && seen[seen.length - 1] !== text) seen.push(text);
+    };
+    new MutationObserver(check).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await sendAndWait(page);
+  const seen = await page.evaluate(() => window.__e2eProgress);
+  note(testInfo, `記録した表示: ${seen.join("、")}`);
+  const done = seen.map(s => Number(s.split("/")[0]));
+  expect(seen.every(s => s.endsWith("/11"))).toBe(true);
+  for (let i = 1; i < done.length; i++) expect(done[i], "終わった数が減った").toBeGreaterThan(done[i - 1]);
+  for (let n = 0; n <= 10; n++) expect(done, `${n}／11 が出ていない`).toContain(n);
+
+  // そのあと: 進み具合の表示が消え、11個が画面（再読み込みなし）と DB にそろう
+  await expect(page.getByText(/写真・動画を送信中：\d+／\d+/)).toHaveCount(0);
+  await expect(tray(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "写真を拡大" })).toHaveCount(10);
+  await expect(page.getByRole("button", { name: "動画を再生" })).toHaveCount(1);
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（11件）");
+  const messages = await dbMessages(session.id);
+  expect(messages).toHaveLength(1);
+  expect(messages[0].media.map(m => m.kind)).toEqual([...Array(10).fill("image"), "video"]);
+  expect(messages[0].media.every(m => m.status === "ready")).toBe(true);
 });
