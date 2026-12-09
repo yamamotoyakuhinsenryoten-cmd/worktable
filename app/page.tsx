@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import TodoCreateDialog from "@/app/todos/todo-create-dialog";
 import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
+import { reusableRequestId, type ComposeRequest } from "@/lib/media-compose";
 import { selectAttachments } from "@/lib/media-limits";
 import { createVideoThumbnail, uploadMedia, type UploadResult } from "@/lib/media-upload-client";
 import { CATEGORIES, type CategoryId } from "@/lib/categories";
@@ -141,8 +142,8 @@ export default function Home() {
   const [inputMode, setInputMode] = useState<"talk" | "write">("write"); // 開くたびに「書く」から始める（選択は保存しない）
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  // まだ投稿ができていない送信のID（全部失敗したときは同じIDで送り直し、二重にしない）
-  const [composeRequestId, setComposeRequestId] = useState<string | null>(null);
+  // 全部失敗した送信のIDと、そのときの中身（同じ中身で送り直すときだけ同じIDを使い、二重にしない）
+  const [composeRequest, setComposeRequest] = useState<ComposeRequest | null>(null);
   // 投稿ができた送信のIDと、その作業のID（失敗した分の再送先）
   const [createdRequests, setCreatedRequests] = useState<Record<string, number>>({});
   const [attachNotice, setAttachNotice] = useState("");
@@ -152,6 +153,13 @@ export default function Home() {
   const [isDeletingMedia, setIsDeletingMedia] = useState(false);
   const [mediaDeleteError, setMediaDeleteError] = useState("");
   const newSessionIdRef = useRef<number | null>(null);
+  // 添付が0になったとき、作業を切り替えたときは、全部失敗した送信を忘れる（次の送信は別のIDにする）
+  useEffect(() => {
+    if (attachments.length === 0) setComposeRequest(null);
+  }, [attachments.length]);
+  useEffect(() => {
+    setComposeRequest(null);
+  }, [activeSessionId]);
   const isRetryable = (item: Attachment) => item.requestId !== null && item.requestId in createdRequests;
   const sendableAttachments = attachments.filter((item) => !isRetryable(item));
 
@@ -605,19 +613,30 @@ export default function Home() {
    */
   const handleSendMedia = async () => {
     if (isSending || isAskingAI || sendableAttachments.length === 0) return;
-    const requestId = composeRequestId ?? crypto.randomUUID();
-    setComposeRequestId(requestId);
+    const snapshot = {
+      content: input.trim(),
+      mediaIds: sendableAttachments.map((item) => item.clientMediaId),
+      sessionId: activeSessionId,
+    };
+    // 全部失敗した送信を、本文・添付・作業を変えずに送り直すときだけ同じIDを使う
+    const reusedId = reusableRequestId(composeRequest, snapshot);
+    const requestId = reusedId ?? crypto.randomUUID();
+    // 別の送信になるときは、前の送信で決めた順番を使わない
+    const items = reusedId ? sendableAttachments : sendableAttachments.map((item) => ({ ...item, position: null }));
+    setComposeRequest(null);
     setIsSending(true);
 
     try {
-      const { succeeded, sessionId } = await runUploads(sendableAttachments, requestId, input.trim(), activeSessionId);
+      const { succeeded, sessionId } = await runUploads(items, requestId, snapshot.content, activeSessionId);
       if (succeeded > 0 && sessionId !== null) {
         // 投稿ができたので本文は保存済み。失敗した分はこの投稿への再送になる
         setCreatedRequests((current) => ({ ...current, [requestId]: sessionId }));
-        setComposeRequestId(null);
         setInput("");
         setAttachNotice("");
         pendingScrollRef.current = "bottom";
+      } else {
+        // 全部失敗した。同じ中身のまま送り直すときは、このIDを使う
+        setComposeRequest({ requestId, ...snapshot });
       }
     } finally {
       setIsSending(false);
