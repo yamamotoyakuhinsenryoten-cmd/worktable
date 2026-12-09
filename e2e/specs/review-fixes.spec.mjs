@@ -1,5 +1,7 @@
 // コードレビューの指摘を直した後の確認（ST-103〜ST-105。ST-106 は実機のケースのため対象外）
-import { test, expect, openSession, attach, tray, input, sendAndWait, sendButton, dbMessages, dbMediaByRequest, collectRequestIds, markPartial, note } from "../support/fixtures.mjs";
+import { test, expect, openSession, attach, tray, input, sendAndWait, sendButton, dbMessages, dbMediaByRequest, collectRequestIds, mediaCountButton, note } from "../support/fixtures.mjs";
+import { openFromPanel, closePanel, deleteFromViewer } from "../support/media-helpers.mjs";
+import { head } from "../support/r2.mjs";
 
 const THUMB_FAILED = "動画のサムネイルを作れなかったため送れません。外してください";
 
@@ -40,96 +42,218 @@ test("ST-103 動画として読めない .mov を写真2枚と添付すると赤
   await expect(page.getByRole("button", { name: "動画を再生" }).locator("img")).toBeVisible();
 });
 
-test("ST-104 全部失敗の後、本文を変えると新しいID、何も変えない再送は同じID、添付を外して付け直すと新しいID", async ({ page, createSession }, testInfo) => {
-  markPartial(testInfo, "手順1（何も変えずに送り直すと同じ clientRequestId）、手順2（本文を変えると別の clientRequestId）、手順6（添付を全部外して付け直すと別の clientRequestId）を自動で確認。全部失敗は /api/media/uploads の遮断で再現し、各手順は前の手順の失敗の状態から続けて行い、写真は1枚で確認した。遮断を解いて送ると、最後の ID で投稿が1件だけでき、最後の本文が保存され、遮った送信の行は DB にない。手順3〜5（1枚外す・1枚足す・順番替え）と手順7（作業の切り替え）は未確認");
+test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本文・添付・順番・作業を変えると新しいIDになり、送った本文が会話で読める", async ({ page, createSession }, testInfo) => {
+  note(testInfo, "手順1〜7を確認。各手順の前に、本文と写真2枚を添付し、/api/media/uploads を遮断して全部失敗させる状態を毎回作り直した（遮断はサーバーに届く前なので、失敗した送信の行は DB にない）。手順5は、添付の一覧に並べ替えの操作がないため、1枚目を×で外して付け直して順番を替えた。手順7は、別の作業に切り替えて元の作業に戻ってから送った");
+  test.setTimeout(240_000);
   const session = await createSession("ST-104");
+  const other = await createSession("ST-104 切り替え先");
   await openSession(page, session);
 
-  // アップロードの開始を遮り、送られた clientRequestId を順に記録する
-  const ids = [];
-  let block = true;
+  // アップロードの開始を記録し、block のときだけ遮断する
+  const sent = [];
+  let block = false;
   await page.route("**/api/media/uploads", async route => {
-    ids.push(route.request().postDataJSON()?.clientRequestId);
+    const body = route.request().postDataJSON();
+    sent.push({ requestId: body?.clientRequestId, mediaId: body?.clientMediaId });
     if (block) await route.abort("failed");
     else await route.continue();
   });
-  const failedOnce = async count => {
+  const sendsSince = from => sent.slice(from);
+  const removeButton = name => page.getByRole("button", { name: `${name}を外す` });
+
+  /** 本文と写真を入れて、遮断して全部失敗させる（送った ID と、写真の ID を返す） */
+  async function failAll(text, files) {
+    await expect(tray(page)).toHaveCount(0);
+    await input(page).fill(text);
+    await attach(page, files);
+    block = true;
+    const from = sent.length;
     await sendButton(page).click();
-    await expect.poll(() => ids.length).toBe(count);
+    await expect.poll(() => sent.length - from).toBe(files.length);
     await expect(sendButton(page)).toHaveText("送信");
-    await expect(page.getByRole("alert").filter({ hasText: "photo-18.jpg:" })).toBeVisible();
-  };
+    for (const name of files) await expect(page.getByRole("alert").filter({ hasText: `${name}:` })).toBeVisible();
+    await expect(input(page)).toHaveValue(text);
+    block = false;
+    const sends = sendsSince(from);
+    expect(new Set(sends.map(s => s.requestId)).size).toBe(1);
+    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId) };
+  }
 
-  await input(page).fill("ST-104 本文A");
-  await attach(page, ["photo-18.jpg"]);
-  await failedOnce(1);
-  // 全部失敗: 本文と添付は残り、投稿はできない
-  await expect(input(page)).toHaveValue("ST-104 本文A");
-  await expect(tray(page)).toHaveCount(1);
+  /** 送って、送った ID と写真の ID（送った順）を返す */
+  async function sendNow() {
+    const from = sent.length;
+    await sendAndWait(page);
+    await expect(tray(page)).toHaveCount(0);
+    const sends = sendsSince(from);
+    expect(new Set(sends.map(s => s.requestId)).size).toBe(1);
+    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId) };
+  }
 
-  // 手順2. 本文を変えて送ると、新しいID
-  await input(page).fill("ST-104 本文B");
-  await failedOnce(2);
-  expect(ids[1]).not.toBe(ids[0]);
+  /** その ID の投稿が1件で、本文と写真（順番）が合い、会話で本文が読め、失敗した送信の行がない */
+  async function expectPost(id, text, mediaIds, failedId) {
+    const posts = (await dbMessages(session.id)).filter(m => m.client_request_id === id);
+    expect(posts).toHaveLength(1);
+    expect(posts[0].content).toBe(text);
+    expect(posts[0].media.map(m => m.client_media_id)).toEqual(mediaIds);
+    await expect(page.locator("main").getByText(text, { exact: true })).toBeVisible();
+    if (failedId && failedId !== id) {
+      expect(await dbMediaByRequest(failedId)).toHaveLength(0);
+      expect((await dbMessages(session.id)).filter(m => m.client_request_id === failedId)).toHaveLength(0);
+    }
+  }
 
-  // 手順1. 何も変えずに再送すると、同じID
-  await failedOnce(3);
-  expect(ids[2]).toBe(ids[1]);
+  // 手順1. 何も変えずに送り直すと、同じID
+  let failed = await failAll("ST-104 手順1", ["photo-05.jpg", "photo-06.jpg"]);
+  let done = await sendNow();
+  expect(done.id).toBe(failed.id);
+  expect(done.mediaIds).toEqual(failed.mediaIds);
+  await expectPost(done.id, "ST-104 手順1", failed.mediaIds);
 
-  // 手順6. 添付を全部外して付け直すと、新しいID
-  await page.getByRole("button", { name: "photo-18.jpgを外す" }).click();
+  // 手順2. 本文を変えて送ると、新しいIDで、新しい本文が保存される
+  failed = await failAll("ST-104 手順2 変える前", ["photo-05.jpg", "photo-06.jpg"]);
+  await input(page).fill("ST-104 手順2 変えた後");
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  await expectPost(done.id, "ST-104 手順2 変えた後", failed.mediaIds, failed.id);
+
+  // 手順3. 写真を1枚外して送ると、新しいID
+  failed = await failAll("ST-104 手順3", ["photo-05.jpg", "photo-06.jpg"]);
+  await removeButton("photo-05.jpg").click();
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  await expectPost(done.id, "ST-104 手順3", [failed.mediaIds[1]], failed.id);
+
+  // 手順4. 写真を1枚足して送ると、新しいID
+  failed = await failAll("ST-104 手順4", ["photo-05.jpg", "photo-06.jpg"]);
+  await attach(page, ["photo-07.jpg"]);
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  expect(done.mediaIds.slice(0, 2)).toEqual(failed.mediaIds);
+  expect(done.mediaIds).toHaveLength(3);
+  await expectPost(done.id, "ST-104 手順4", done.mediaIds, failed.id);
+
+  // 手順5. 写真の順番を替えて送ると、新しいID（1枚目を外して付け直し、2枚目が先頭になる）
+  failed = await failAll("ST-104 手順5", ["photo-05.jpg", "photo-06.jpg"]);
+  await removeButton("photo-05.jpg").click();
+  await attach(page, ["photo-05.jpg"]);
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  expect(done.mediaIds[0]).toBe(failed.mediaIds[1]);
+  await expectPost(done.id, "ST-104 手順5", done.mediaIds, failed.id);
+
+  // 手順6. 添付を全部外し、同じ写真を付け直して送ると、新しいID
+  failed = await failAll("ST-104 手順6", ["photo-05.jpg", "photo-06.jpg"]);
+  await removeButton("photo-05.jpg").click();
+  await removeButton("photo-06.jpg").click();
   await expect(tray(page)).toHaveCount(0);
-  await attach(page, ["photo-18.jpg"]);
-  await failedOnce(4);
-  expect(ids[3]).not.toBe(ids[2]);
+  await attach(page, ["photo-05.jpg", "photo-06.jpg"]);
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  await expectPost(done.id, "ST-104 手順6", done.mediaIds, failed.id);
 
-  // 遮断を解いて、何も変えずに送ると、同じIDで1件だけ保存される
-  block = false;
-  await sendAndWait(page);
-  await expect(tray(page)).toHaveCount(0);
-  expect(ids[4]).toBe(ids[3]);
-  await expect(page.locator("main").getByText("ST-104 本文B")).toBeVisible();
-  const messages = await dbMessages(session.id);
-  expect(messages).toHaveLength(1);
-  expect(messages[0].content).toBe("ST-104 本文B");
-  expect(messages[0].client_request_id).toBe(ids[3]);
-  expect(messages[0].media).toHaveLength(1);
-  // 遮った送信の分は、DB に行がない
-  for (const id of new Set(ids.slice(0, 3))) expect(await dbMediaByRequest(id)).toHaveLength(0);
+  // 手順7. 別の作業に切り替え、元の作業に戻って送ると、新しいIDで元の作業に入る
+  failed = await failAll("ST-104 手順7", ["photo-05.jpg", "photo-06.jpg"]);
+  await openSession(page, other);
+  await openSession(page, session);
+  await expect(tray(page)).toHaveCount(2);
+  await expect(input(page)).toHaveValue("ST-104 手順7");
+  done = await sendNow();
+  expect(done.id).not.toBe(failed.id);
+  await expectPost(done.id, "ST-104 手順7", failed.mediaIds, failed.id);
+  expect(await dbMessages(other.id)).toHaveLength(0);
+
+  // 全体: 7つの送信が、それぞれ別の投稿になっている
+  expect(await dbMessages(session.id)).toHaveLength(7);
 });
 
-test("ST-105 送信中は表示画面の「削除」が押せず理由が出て、送信が終わると押せる", async ({ page, createSession }, testInfo) => {
-  markPartial(testInfo, "手順2（送信中に保存済みの写真の表示画面を開くと「削除」が押せず「送信が終わってから削除できます」が出る）と、送信が成功して終わった後に「削除」が押せるようになることを自動で確認（送信中は Slow 3G の代わりに R2 への PUT を止めて作った）。手順3（送信中の添付予定の×）、手順4・5の削除の実行、手順5（送信の失敗後）、写真一覧から開いた場合は未確認");
+test("ST-105 送信中は表示画面の「削除」と添付予定の×が押せず、送信が成功しても失敗しても、終わると削除できる", async ({ page, createSession }, testInfo) => {
+  note(testInfo, "手順1〜5と、写真一覧から開いた表示画面を確認。送信中は Slow 3G の代わりに R2 への PUT を止めて作り、手順5の失敗は R2 への PUT の遮断で再現した。「送信が終わると外せる」は、手順5で失敗して残った添付の×で確認した");
   const session = await createSession("ST-105");
   await openSession(page, session);
-  await attach(page, ["photo-19.jpg"]);
+  await attach(page, ["photo-19.jpg", "photo-20.jpg"]);
   await sendAndWait(page);
+  const [saved] = await dbMessages(session.id);
+  const [first, second] = saved.media;
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（2件）");
 
-  // 2枚目の R2 への PUT を、確認が終わるまで止める
+  // 手順1. 写真を添付して送り、R2 への PUT を止めて送信中のままにする
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.route(url => /r2\.cloudflarestorage\.com/.test(url.href), async route => {
     if (route.request().method() === "PUT") await gate;
     await route.continue();
   });
-  await attach(page, ["photo-20.jpg"]);
+  await attach(page, ["photo-21.jpg", "photo-01.jpg"]);
   await sendButton(page).click();
   await expect(sendButton(page)).toHaveText("送信中…");
+  await expect(page.getByText(/写真・動画を送信中：\d+／2/)).toBeVisible();
 
-  // 送信中に、1枚目の表示画面を開く
-  await page.getByRole("button", { name: "写真を拡大" }).first().click();
-  const viewer = page.getByRole("dialog", { name: "写真" });
+  // 手順3. 送信中は、添付予定の×が押せない
+  await expect(page.getByRole("button", { name: "photo-21.jpgを外す" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "photo-01.jpgを外す" })).toBeDisabled();
+
+  // 手順2. 会話から開いた表示画面で、「削除」が押せず理由が出る
+  await page.locator("main").getByRole("button", { name: "写真を拡大" }).first().click();
+  let viewer = page.getByRole("dialog", { name: "写真" });
   await expect(viewer).toBeVisible();
   await expect(viewer.getByRole("button", { name: "削除" })).toBeDisabled();
   await expect(viewer.getByText("送信が終わってから削除できます")).toBeVisible();
+  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await expect(viewer).toBeHidden();
 
-  // 送信が終わると押せる
+  // 写真一覧から開いた表示画面でも、送信中は「削除」が押せない
+  viewer = await openFromPanel(page, 0);
+  await expect(viewer.getByRole("button", { name: "削除" })).toBeDisabled();
+  await expect(viewer.getByText("送信が終わってから削除できます")).toBeVisible();
+  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await closePanel(page);
+
+  // 手順4. 送信が成功して終わった後、2の写真を削除できる
   release();
   await expect(sendButton(page)).toHaveText("送信", { timeout: 120_000 });
+  await expect(tray(page)).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（4件）");
+  await page.locator("main").getByRole("button", { name: "写真を拡大" }).first().click();
+  viewer = page.getByRole("dialog", { name: "写真" });
   await expect(viewer.getByRole("button", { name: "削除" })).toBeEnabled();
   await expect(viewer.getByText("送信が終わってから削除できます")).toBeHidden();
-  await viewer.getByRole("button", { name: "閉じる" }).click();
+  await deleteFromViewer(page, viewer, true);
+  await expect(viewer).toBeHidden();
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（3件）");
+  await expect(page.locator("main").getByRole("button", { name: "写真を拡大" })).toHaveCount(3);
+  expect(await head("public", first.object_key)).toBeNull();
+  expect(await head("public", first.thumb_key)).toBeNull();
+  let ids = (await dbMessages(session.id)).flatMap(m => m.media.map(x => x.id));
+  expect(ids).not.toContain(first.id);
 
-  const messages = await dbMessages(session.id);
-  expect(messages.flatMap(m => m.media)).toHaveLength(2);
+  // 手順5. 通信を遮断して送信を失敗させ、終わった後に、別の保存済みの写真を削除できる
+  await page.route(url => /r2\.cloudflarestorage\.com/.test(url.href), async route => {
+    if (route.request().method() === "PUT") return route.abort("failed");
+    return route.continue();
+  });
+  await attach(page, ["photo-02.jpg"]);
+  await sendAndWait(page);
+  await expect(page.getByRole("alert").filter({ hasText: "photo-02.jpg:" })).toBeVisible();
+  // 送信が終わると、添付予定の×は押せる
+  await expect(page.getByRole("button", { name: "photo-02.jpgを外す" })).toBeEnabled();
+  viewer = await openFromPanel(page, 0);
+  await expect(viewer.getByRole("button", { name: "削除" })).toBeEnabled();
+  await deleteFromViewer(page, viewer, true);
+  await expect(viewer).toBeHidden();
+  await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（2件）");
+  // 一覧から消えたことを見てから一覧を閉じ、会話の写真を数える（一覧も main の中にあるため）
+  const panel = page.getByRole("dialog", { name: "写真・動画（2）" });
+  await expect(panel.getByRole("button", { name: "写真を拡大" })).toHaveCount(2);
+  await closePanel(page);
+  await expect(page.locator("main").getByRole("button", { name: "写真を拡大" })).toHaveCount(2);
+  expect(await head("public", second.object_key)).toBeNull();
+  expect(await head("public", second.thumb_key)).toBeNull();
+  ids = (await dbMessages(session.id)).flatMap(m => m.media.map(x => x.id));
+  expect(ids).not.toContain(second.id);
+  expect(ids).toHaveLength(2);
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.getByRole("button", { name: "photo-02.jpgを外す" }).click();
+  await expect(tray(page)).toHaveCount(0);
 });
