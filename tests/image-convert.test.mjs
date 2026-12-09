@@ -6,7 +6,7 @@ import { convertToJpeg, createThumbnail, IMAGE_QUALITY, isHeif, MAX_IMAGE_SIZE }
 const makeImage = (width, height, format = "jpeg") => {
   const image = sharp({ create: { width, height, channels: 3, background: "#888" } })
     // 位置情報（GPS）つきの元画像にする
-    .withExif({ IFD0: { Make: "TestCam" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "35/1 40/1 0/1" } });
+    .withExif({ IFD0: { Make: "TestCam" }, IFD3: { GPSLatitudeRef: "N", GPSLatitude: "12/1 20/1 44/1" } });
   return (format === "png" ? image.png() : image.jpeg()).toBuffer();
 };
 

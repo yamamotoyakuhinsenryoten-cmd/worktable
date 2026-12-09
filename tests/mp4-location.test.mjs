@@ -27,8 +27,8 @@ const largeBox = (type, payload) => {
 const xyz = concat(new Uint8Array([0xa9]), text("xyz"));
 
 function iphoneLikeVideo() {
-  const udta = box("udta", box(xyz, text("+35.6812+139.7671/")));
-  const meta = box("meta", new Uint8Array(4), box("keys", text("mdtacom.apple.quicktime.location.ISO6709")), box("ilst", text("+35.6812+139.7671+040.000/")));
+  const udta = box("udta", box(xyz, text("+12.3456+123.4567/")));
+  const meta = box("meta", new Uint8Array(4), box("keys", text("mdtacom.apple.quicktime.location.ISO6709")), box("ilst", text("+12.3456+123.4567+040.000/")));
   const trak = box("trak", box("tkhd", new Uint8Array(84)), box("mdia", box("mdhd", new Uint8Array(24))), box("meta", new Uint8Array(4), text("location")));
   const moov = box("moov", box("mvhd", new Uint8Array(100)), trak, udta, meta);
   return concat(box("ftyp", text("qt  0000qt  ")), box("wide"), largeBox("mdat", new Uint8Array(4096).fill(7)), moov);
@@ -46,7 +46,7 @@ test("removes ©xyz in udta and ISO6709 in meta while keeping the size and mdat"
   assert.deepEqual(output.slice(0, 4136), source.slice(0, 4136));
   assert.equal(await hasNoLocation(reader(output), output.length), true);
   const asText = new TextDecoder("latin1").decode(output);
-  for (const marker of ["©xyz", "ISO6709", "location", "+35.6812"]) assert.equal(asText.includes(marker), false, marker);
+  for (const marker of ["©xyz", "ISO6709", "location", "+12.3456"]) assert.equal(asText.includes(marker), false, marker);
 });
 
 test("strips top-level udta and XMP uuid boxes", async () => {
