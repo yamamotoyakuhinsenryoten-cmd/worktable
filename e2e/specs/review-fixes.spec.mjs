@@ -43,7 +43,7 @@ test("ST-103 動画として読めない .mov を写真2枚と添付すると赤
 });
 
 test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本文・添付・順番・作業を変えると新しいIDになり、送った本文が会話で読める", async ({ page, createSession }, testInfo) => {
-  note(testInfo, "手順1〜7を確認。各手順の前に、本文と写真2枚を添付し、/api/media/uploads を遮断して全部失敗させる状態を毎回作り直した（遮断はサーバーに届く前なので、失敗した送信の行は DB にない）。手順5は、添付の一覧に並べ替えの操作がないため、1枚目を×で外して付け直して順番を替えた。手順7は、別の作業に切り替えて元の作業に戻ってから送った");
+  note(testInfo, "手順1〜7を確認（手順1は前と同じ clientRequestId と clientMediaId、手順2〜7は両方とも新しい）。各手順の前に、本文と写真2枚を添付し、/api/media/uploads を遮断して全部失敗させる状態を毎回作り直した（遮断はサーバーに届く前なので、失敗した送信の行は DB にない）。手順5は、添付の一覧に並べ替えの操作がないため、1枚目を×で外して付け直して順番を替え、並びは送った大きさと DB の size_bytes で確かめた。手順7は、別の作業に切り替えて元の作業に戻ってから送った");
   test.setTimeout(240_000);
   const session = await createSession("ST-104");
   const other = await createSession("ST-104 切り替え先");
@@ -54,7 +54,7 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
   let block = false;
   await page.route("**/api/media/uploads", async route => {
     const body = route.request().postDataJSON();
-    sent.push({ requestId: body?.clientRequestId, mediaId: body?.clientMediaId });
+    sent.push({ requestId: body?.clientRequestId, mediaId: body?.clientMediaId, size: body?.size });
     if (block) await route.abort("failed");
     else await route.continue();
   });
@@ -76,7 +76,7 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
     block = false;
     const sends = sendsSince(from);
     expect(new Set(sends.map(s => s.requestId)).size).toBe(1);
-    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId) };
+    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId), sizes: sends.map(s => s.size) };
   }
 
   /** 送って、送った ID と写真の ID（送った順）を返す */
@@ -86,7 +86,13 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
     await expect(tray(page)).toHaveCount(0);
     const sends = sendsSince(from);
     expect(new Set(sends.map(s => s.requestId)).size).toBe(1);
-    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId) };
+    return { id: sends[0].requestId, mediaIds: sends.map(s => s.mediaId), sizes: sends.map(s => s.size) };
+  }
+
+  /** 新しい送信では、写真の識別（clientMediaId）もすべて新しい（失敗時の ID を使わない） */
+  function expectNewMediaIds(done, failed) {
+    expect(done.mediaIds.filter(id => failed.mediaIds.includes(id))).toEqual([]);
+    expect(new Set(done.mediaIds).size).toBe(done.mediaIds.length);
   }
 
   /** その ID の投稿が1件で、本文と写真（順番）が合い、会話で本文が読め、失敗した送信の行がない */
@@ -102,7 +108,7 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
     }
   }
 
-  // 手順1. 何も変えずに送り直すと、同じID
+  // 手順1. 何も変えずに送り直すと、同じIDと同じ clientMediaId
   let failed = await failAll("ST-104 手順1", ["photo-05.jpg", "photo-06.jpg"]);
   let done = await sendNow();
   expect(done.id).toBe(failed.id);
@@ -114,32 +120,39 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
   await input(page).fill("ST-104 手順2 変えた後");
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
-  await expectPost(done.id, "ST-104 手順2 変えた後", failed.mediaIds, failed.id);
+  expectNewMediaIds(done, failed);
+  await expectPost(done.id, "ST-104 手順2 変えた後", done.mediaIds, failed.id);
 
   // 手順3. 写真を1枚外して送ると、新しいID
   failed = await failAll("ST-104 手順3", ["photo-05.jpg", "photo-06.jpg"]);
   await removeButton("photo-05.jpg").click();
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
-  await expectPost(done.id, "ST-104 手順3", [failed.mediaIds[1]], failed.id);
+  expectNewMediaIds(done, failed);
+  expect(done.mediaIds).toHaveLength(1);
+  await expectPost(done.id, "ST-104 手順3", done.mediaIds, failed.id);
 
   // 手順4. 写真を1枚足して送ると、新しいID
   failed = await failAll("ST-104 手順4", ["photo-05.jpg", "photo-06.jpg"]);
   await attach(page, ["photo-07.jpg"]);
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
-  expect(done.mediaIds.slice(0, 2)).toEqual(failed.mediaIds);
+  expectNewMediaIds(done, failed);
   expect(done.mediaIds).toHaveLength(3);
   await expectPost(done.id, "ST-104 手順4", done.mediaIds, failed.id);
 
-  // 手順5. 写真の順番を替えて送ると、新しいID（1枚目を外して付け直し、2枚目が先頭になる）
+  // 手順5. 写真の順番を替えて送ると、新しいID（1枚目を外して付け直し、2枚目が先頭になる。並びは大きさで確かめる）
   failed = await failAll("ST-104 手順5", ["photo-05.jpg", "photo-06.jpg"]);
   await removeButton("photo-05.jpg").click();
   await attach(page, ["photo-05.jpg"]);
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
-  expect(done.mediaIds[0]).toBe(failed.mediaIds[1]);
+  expectNewMediaIds(done, failed);
+  expect(failed.sizes[0]).not.toBe(failed.sizes[1]);
+  expect(done.sizes).toEqual([failed.sizes[1], failed.sizes[0]]);
   await expectPost(done.id, "ST-104 手順5", done.mediaIds, failed.id);
+  const [step5] = (await dbMessages(session.id)).filter(m => m.client_request_id === done.id);
+  expect(step5.media.map(m => Number(m.size_bytes))).toEqual([failed.sizes[1], failed.sizes[0]]);
 
   // 手順6. 添付を全部外し、同じ写真を付け直して送ると、新しいID
   failed = await failAll("ST-104 手順6", ["photo-05.jpg", "photo-06.jpg"]);
@@ -149,6 +162,7 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
   await attach(page, ["photo-05.jpg", "photo-06.jpg"]);
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
+  expectNewMediaIds(done, failed);
   await expectPost(done.id, "ST-104 手順6", done.mediaIds, failed.id);
 
   // 手順7. 別の作業に切り替え、元の作業に戻って送ると、新しいIDで元の作業に入る
@@ -159,7 +173,8 @@ test("ST-104 全部失敗の後、そのままの再送だけ同じIDで、本�
   await expect(input(page)).toHaveValue("ST-104 手順7");
   done = await sendNow();
   expect(done.id).not.toBe(failed.id);
-  await expectPost(done.id, "ST-104 手順7", failed.mediaIds, failed.id);
+  expectNewMediaIds(done, failed);
+  await expectPost(done.id, "ST-104 手順7", done.mediaIds, failed.id);
   expect(await dbMessages(other.id)).toHaveLength(0);
 
   // 全体: 7つの送信が、それぞれ別の投稿になっている
