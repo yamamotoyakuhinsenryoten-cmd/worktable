@@ -7,6 +7,7 @@ import path from "node:path";
 import sharp from "sharp";
 import ffmpegPath from "ffmpeg-static";
 import { GENERATED_DIR } from "../support/env.mjs";
+import { planLocationStrip } from "../../lib/mp4-location.ts";
 
 export const MAX_IMAGE_BYTES = 52_428_800;
 export const MAX_VIDEO_BYTES = 209_715_200;
@@ -83,23 +84,22 @@ function ffmpeg(name, extra) {
   if (result.status !== 0) throw new Error(`ffmpeg に失敗しました: ${result.stderr}`);
 }
 
-// meta の箱の外（mdat の中）に位置情報の目印がある MP4（位置情報を消せずに失敗する形。tests/mp4-location.test.mjs と同じ形）
-function markerInMdat(name) {
+// 再生できる動画の mdat の後ろのほうに、位置情報の目印を上書きした MP4（位置情報を消せずに失敗する形）。
+// 先頭の映像は壊さないので、ブラウザでサムネイルは作れる（作れない動画は、位置情報を消す前に送信が止まるため）
+function markerInMdat(name, source) {
   if (!missing(name)) return;
-  const text = v => Buffer.from(v, "latin1");
-  const box = (type, ...payload) => {
-    const body = Buffer.concat(payload);
-    const header = Buffer.alloc(8);
-    header.writeUInt32BE(body.length + 8, 0);
-    header.write(type, 4, "latin1");
-    return Buffer.concat([header, body]);
-  };
-  const stsz = (sizes) => { const b = Buffer.alloc(12 + sizes.length * 4); b.writeUInt32BE(0, 4); b.writeUInt32BE(sizes.length, 8); sizes.forEach((s, i) => b.writeUInt32BE(s, 12 + i * 4)); return box("stsz", b); };
-  const stco = (offsets) => { const b = Buffer.alloc(8 + offsets.length * 4); b.writeUInt32BE(offsets.length, 4); offsets.forEach((o, i) => b.writeUInt32BE(o, 8 + i * 4)); return box("stco", b); };
-  const stsc = () => { const b = Buffer.alloc(20); b.writeUInt32BE(1, 4); b.writeUInt32BE(1, 8); b.writeUInt32BE(1, 12); b.writeUInt32BE(1, 16); return box("stsc", b); };
-  const trak = box("trak", box("tkhd", Buffer.alloc(84)), box("mdia", box("mdhd", Buffer.alloc(24)), box("minf", box("stbl", stsc(), stsz([8]), stco([28])))));
-  const moov = box("moov", box("mvhd", Buffer.alloc(100)), trak);
-  const bytes = Buffer.concat([box("ftyp", text("qt  0000")), box("mdat", Buffer.alloc(8), text("raw com.apple.quicktime.location.ISO6709 +12.3+123.4/")), moov]);
+  const bytes = readFileSync(out(source));
+  let offset = 0;
+  let mdat = null;
+  while (offset + 8 <= bytes.length) {
+    const size = bytes.readUInt32BE(offset);
+    if (size < 8) break;
+    if (bytes.toString("latin1", offset + 4, offset + 8) === "mdat") { mdat = { start: offset, size }; break; }
+    offset += size;
+  }
+  const marker = Buffer.from(`com.apple.quicktime.location.ISO6709 ${FAKE_ISO6709}`, "latin1");
+  if (!mdat || mdat.size < 8192) throw new Error(`${source} に十分な大きさの mdat がありません`);
+  marker.copy(bytes, mdat.start + mdat.size - 4096);
   writeFileSync(out(name), bytes);
 }
 
@@ -130,7 +130,9 @@ export async function generate() {
   for (let i = 1; i <= 5; i++) if (missing(`video-${i}.mp4`)) copyFileSync(out("video-plain.mp4"), out(`video-${i}.mp4`));
   padMp4To("video-plain.mp4", "video-200mb.mp4", MAX_VIDEO_BYTES);
   padMp4To("video-plain.mp4", "video-200mb-plus1.mp4", MAX_VIDEO_BYTES + 1);
-  markerInMdat("video-marker-in-mdat.mp4");
+  markerInMdat("video-marker-in-mdat.mp4", "video-plain.mp4");
+  // 動画の添付でサムネイルを作れずに止まる .mov（中身が動画ではない）
+  if (missing("corrupt.mov")) writeFileSync(out("corrupt.mov"), randomBytes(20_000));
 
   // 大きさの確認
   const expect = { "image-50mb.jpg": MAX_IMAGE_BYTES, "image-50mb-plus1.jpg": MAX_IMAGE_BYTES + 1, "video-200mb.mp4": MAX_VIDEO_BYTES, "video-200mb-plus1.mp4": MAX_VIDEO_BYTES + 1 };
@@ -142,6 +144,10 @@ export async function generate() {
   // GPS の IFD（タグ 0x8825）があることを確かめる
   if (!hasGpsIfd(meta.exif)) throw new Error("over-2400-gps.jpg に GPS が入っていません");
   if (!readFileSync(out("video-gps.mp4")).includes(Buffer.from("ISO6709", "latin1"))) throw new Error("video-gps.mp4 に位置情報が入っていません");
+  // 位置情報の目印つきの動画は、アプリの処理で位置情報を消せずに失敗すること
+  const marked = readFileSync(out("video-marker-in-mdat.mp4"));
+  const stripped = await planLocationStrip(async (start, end) => new Uint8Array(marked.subarray(start, end)), marked.length).then(() => true, () => false);
+  if (stripped) throw new Error("video-marker-in-mdat.mp4 の位置情報が消せてしまいます");
 }
 
 await generate();

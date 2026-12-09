@@ -106,8 +106,8 @@ export function attachInput(page) {
   return page.locator('input[type="file"][accept="image/*,video/*"]');
 }
 
-// 再生できる動画（サムネイルが作られるもの）
-const PLAYABLE_VIDEO = /^video-(gps|plain|\d)\.mp4$/;
+// 再生できる動画（サムネイルが作られるもの。位置情報の目印つきの動画も、先頭は再生できる）
+const PLAYABLE_VIDEO = /^video-(gps|plain|\d|marker-in-mdat)\.mp4$/;
 
 /** 添付する。再生できる動画は、人が見るのと同じく、添付の一覧にサムネイルが出るまで待つ */
 export async function attach(page, names) {
