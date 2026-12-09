@@ -677,7 +677,8 @@ export default function Home() {
    * await handleDeleteMedia(); // => 一覧と会話から消える
    */
   const handleDeleteMedia = async () => {
-    if (!viewerItem || isDeletingMedia) return;
+    // 送信中は消さない（同じ投稿への再送と重なると、保存先のファイルが残ることがある）
+    if (!viewerItem || isDeletingMedia || isSending) return;
     const label = viewerItem.kind === "video" ? "動画" : "写真";
     if (!window.confirm(`この${label}を削除しますか？保存先のファイルも消え、元に戻せません。`)) return;
 
@@ -1812,6 +1813,7 @@ export default function Home() {
         <MediaViewer
           item={viewerItem}
           deleting={isDeletingMedia}
+          sending={isSending}
           error={mediaDeleteError}
           onDelete={() => void handleDeleteMedia()}
           onClose={() => { setViewerItem(null); setMediaDeleteError(""); }}

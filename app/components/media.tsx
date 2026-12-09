@@ -146,9 +146,10 @@ export function SessionMediaPanel({ media, onOpen, onClose }: { media: MediaItem
  * @example
  * <MediaViewer item={item} deleting={false} error="" onDelete={remove} onClose={close} />
  */
-export function MediaViewer({ item, deleting, error, onDelete, onClose }: {
+export function MediaViewer({ item, deleting, sending, error, onDelete, onClose }: {
   item: MediaItem;
   deleting: boolean;
+  sending: boolean;
   error: string;
   onDelete: () => void;
   onClose: () => void;
@@ -158,7 +159,9 @@ export function MediaViewer({ item, deleting, error, onDelete, onClose }: {
   return (
     <div className="fixed inset-0 z-[70] flex flex-col bg-black/90" role="dialog" aria-modal="true" aria-label={item.kind === "video" ? "動画" : "写真"}>
       <div className="flex items-center justify-end gap-2 p-3">
-        <button type="button" onClick={onDelete} disabled={deleting} className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm text-red-700 disabled:opacity-50">
+        {/* 送信中に消すと、同じ投稿への再送と重なってファイルが残ることがあるため、送信が終わるまで止める */}
+        {sending && <span className="text-xs text-white">送信が終わってから削除できます</span>}
+        <button type="button" onClick={onDelete} disabled={deleting || sending} className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm text-red-700 disabled:opacity-50">
           {deleting ? "削除中…" : "削除"}
         </button>
         <button type="button" onClick={onClose} disabled={deleting} className="rounded-lg bg-white px-3 py-1.5 text-sm">閉じる</button>
