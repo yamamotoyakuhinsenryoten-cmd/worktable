@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { THUMB_FAILED_MESSAGE, type ThumbStatus } from "@/lib/media-compose";
 import type { MediaKind } from "@/lib/media-limits";
 import { getMediaUrl } from "@/lib/media";
 
@@ -18,6 +19,8 @@ export type Attachment = {
   kind: MediaKind;
   previewUrl: string | null;
   thumb: Blob | null;
+  // 動画はサムネイルを作り終わるまで送らない。作れなければ送らずに理由を出す
+  thumbStatus: ThumbStatus;
   clientMediaId: string;
   requestId: string | null;
   position: number | null;
@@ -65,16 +68,17 @@ export function AttachmentTray({ items, retryable, onRemove, onRetry, disabled }
     <div className="space-y-1">
       <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="添付する写真・動画">
         {items.map(item => (
-          <li key={item.localId} className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border ${item.status === "failed" ? "border-red-500" : "border-zinc-300"}`}>
+          <li key={item.localId} className={`relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border ${item.status === "failed" || item.thumbStatus === "failed" ? "border-red-500" : "border-zinc-300"}`}>
             <Thumb src={item.previewUrl} kind={item.kind} alt={item.file.name} />
             {item.status === "uploading" && <span className="absolute inset-0 flex items-center justify-center bg-white/60 text-[10px]">送信中</span>}
+            {item.status !== "uploading" && item.thumbStatus === "pending" && <span className="absolute inset-0 flex items-center justify-center bg-white/60 text-[10px]">準備中</span>}
             <button type="button" aria-label={`${item.file.name}を外す`} disabled={disabled} onClick={() => onRemove(item.localId)}
               className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/60 text-xs text-white disabled:opacity-40">×</button>
           </li>
         ))}
       </ul>
-      {items.filter(item => item.status === "failed").map(item => (
-        <p key={item.localId} role="alert" className="text-xs text-red-700">{item.file.name}: {item.error}</p>
+      {items.filter(item => item.status === "failed" || item.thumbStatus === "failed").map(item => (
+        <p key={item.localId} role="alert" className="text-xs text-red-700">{item.file.name}: {item.thumbStatus === "failed" ? THUMB_FAILED_MESSAGE : item.error}</p>
       ))}
       {hasRetry && (
         <button type="button" onClick={onRetry} disabled={disabled} className="rounded-lg border border-red-300 px-3 py-1 text-xs text-red-700 disabled:opacity-40">

@@ -1,3 +1,23 @@
+/** 添付のサムネイルの状態（写真は最初から ready、動画は作り終わるまで pending） */
+export type ThumbStatus = "ready" | "pending" | "failed";
+
+export const THUMB_FAILED_MESSAGE = "動画のサムネイルを作れなかったため送れません。外してください";
+
+/**
+ * 送る予定の添付を、今送れるかを決める（送れなければ表示する理由、送れれば null）。
+ *
+ * 1. サムネイルを作れなかった動画があれば、外すまで送らない
+ * 2. サムネイルを作っている動画があれば、作り終わるまで待つ
+ *
+ * @example
+ * sendBlockReason([{ thumbStatus: "pending" }]); // => "動画のサムネイルを作っています。終わると送れます"
+ */
+export function sendBlockReason(items: { thumbStatus: ThumbStatus }[]): string | null {
+  if (items.some(item => item.thumbStatus === "failed")) return "サムネイルを作れなかった動画があります。外してから送ってください";
+  if (items.some(item => item.thumbStatus === "pending")) return "動画のサムネイルを作っています。終わると送れます";
+  return null;
+}
+
 /** 全部失敗した送信の、ID とそのときの中身（同じ中身で送り直すときだけ同じ ID を使う） */
 export type ComposeRequest = {
   requestId: string;

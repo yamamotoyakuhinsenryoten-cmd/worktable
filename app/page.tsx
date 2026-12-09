@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import TodoCreateDialog from "@/app/todos/todo-create-dialog";
 import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
-import { reusableRequestId, type ComposeRequest } from "@/lib/media-compose";
+import { reusableRequestId, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
 import { selectAttachments } from "@/lib/media-limits";
 import { createVideoThumbnail, uploadMedia, type UploadResult } from "@/lib/media-upload-client";
 import { CATEGORIES, type CategoryId } from "@/lib/categories";
@@ -162,6 +162,13 @@ export default function Home() {
   }, [activeSessionId]);
   const isRetryable = (item: Attachment) => item.requestId !== null && item.requestId in createdRequests;
   const sendableAttachments = attachments.filter((item) => !isRetryable(item));
+  // 動画のサムネイルを作っている間と、作れなかった動画がある間は送らない
+  const attachBlockReason = sendBlockReason(sendableAttachments);
+  // 送信の途中でできたサムネイルも読めるように、最新の添付を持っておく
+  const attachmentsRef = useRef(attachments);
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -483,6 +490,8 @@ export default function Home() {
       kind,
       previewUrl: kind === "image" ? URL.createObjectURL(file) : null,
       thumb: null,
+      // 動画はサムネイルができるまで送らない
+      thumbStatus: kind === "video" ? "pending" : "ready",
       clientMediaId: crypto.randomUUID(),
       requestId: null,
       position: null,
@@ -493,9 +502,13 @@ export default function Home() {
 
     for (const item of added.filter(({ kind }) => kind === "video")) {
       void createVideoThumbnail(item.file).then((thumb) => {
-        if (!thumb) return;
+        // 作れなかった動画は、黙って送らずに理由を出す（外すまで送信を止める）
         setAttachments((current) => current.map((attachment) =>
-          attachment.localId === item.localId ? { ...attachment, thumb, previewUrl: URL.createObjectURL(thumb) } : attachment));
+          attachment.localId !== item.localId
+            ? attachment
+            : thumb
+              ? { ...attachment, thumb, thumbStatus: "ready", previewUrl: URL.createObjectURL(thumb) }
+              : { ...attachment, thumbStatus: "failed" }));
       });
     }
   };
@@ -570,15 +583,19 @@ export default function Home() {
 
     for (const [index, item] of items.entries()) {
       const position = item.position ?? index;
+      // サムネイルは、押した時点ではなく送る直前の添付から読む
+      const thumb = attachmentsRef.current.find((attachment) => attachment.localId === item.localId)?.thumb ?? item.thumb;
       setAttachments((current) => current.map((attachment) =>
         attachment.localId === item.localId ? { ...attachment, status: "uploading", error: "", requestId, position } : attachment));
       try {
+        // サムネイルのない動画は送らない（一覧にサムネイルが出なくなるため）
+        if (item.kind === "video" && !thumb) throw new Error(THUMB_FAILED_MESSAGE);
         const result = await uploadMedia({
           clientRequestId: requestId,
           clientMediaId: item.clientMediaId,
           kind: item.kind,
           file: item.file,
-          thumb: item.thumb,
+          thumb,
           position,
           sessionId,
           sessionTitle: createTitle(),
@@ -612,7 +629,7 @@ export default function Home() {
    * await handleSendMedia(); // => 投稿が1件でき、入力欄が空になる
    */
   const handleSendMedia = async () => {
-    if (isSending || isAskingAI || sendableAttachments.length === 0) return;
+    if (isSending || isAskingAI || sendableAttachments.length === 0 || attachBlockReason) return;
     const snapshot = {
       content: input.trim(),
       mediaIds: sendableAttachments.map((item) => item.clientMediaId),
@@ -1581,6 +1598,9 @@ export default function Home() {
             {inputMode === "talk" && sendableAttachments.length > 0 && (
               <p className="text-xs text-zinc-600">写真・動画は「書く」で送信できます。</p>
             )}
+            {inputMode === "write" && attachBlockReason && (
+              <p role="status" className="text-xs text-zinc-600">{attachBlockReason}</p>
+            )}
             <textarea
               ref={inputRef}
               value={input}
@@ -1634,7 +1654,7 @@ export default function Home() {
                   isAskingAI ||
                   (inputMode === "talk"
                     ? !input.trim() || sendableAttachments.length > 0
-                    : !input.trim() && sendableAttachments.length === 0)
+                    : (!input.trim() && sendableAttachments.length === 0) || attachBlockReason !== null)
                 }
                 className="w-full rounded-xl bg-zinc-900 px-5 py-2 text-sm text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
