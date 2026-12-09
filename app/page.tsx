@@ -751,7 +751,7 @@ export default function Home() {
             messages: [
               ...session.messages,
               {
-                id: data.message.id,
+                id: Number(data.message.id),
                 role: data.message.role,
                 content: data.message.content,
               },
@@ -807,7 +807,7 @@ export default function Home() {
       setInput("");
 
       const userMessage: Message = {
-        id: userData.message.id,
+        id: Number(userData.message.id),
         role: userData.message.role,
         content: userData.message.content,
       };
@@ -881,7 +881,7 @@ export default function Home() {
       }
 
       const assistantMessage: Message = {
-        id: assistantData.message.id,
+        id: Number(assistantData.message.id),
         role: assistantData.message.role,
         content: assistantData.message.content,
         sources: parseChatSources(assistantData.message.sources) ?? [],
