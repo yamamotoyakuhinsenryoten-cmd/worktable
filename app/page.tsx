@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import TodoCreateDialog from "@/app/todos/todo-create-dialog";
+import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
+import { planSend, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
+import { selectAttachments } from "@/lib/media-limits";
+import { createVideoThumbnail, uploadMedia, type UploadResult } from "@/lib/media-upload-client";
 import { CATEGORIES, type CategoryId } from "@/lib/categories";
 import { CATEGORY_FIELDS, LOG_CATEGORIES, emptyLogDraft, type LogDraft, type LogType, type RelatedItem } from "@/lib/log-schema";
 
@@ -12,7 +16,37 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: ChatSource[];
+  media?: MediaItem[];
 };
+
+/**
+ * API から受け取った写真・動画の一覧を、画面で使う形にそろえる。
+ *
+ * 1. 配列でなければ空にする
+ * 2. ID を数値にする
+ *
+ * @example
+ * toMediaItems([{ id: "5", kind: "image", … }]); // => [{ id: 5, kind: "image", … }]
+ */
+function toMediaItems(value: unknown): MediaItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item: MediaItem) => ({ ...item, id: Number(item.id) }));
+}
+
+/**
+ * AI に渡す発言を、本文のある投稿の役割と本文だけにする（写真・動画の情報は渡さない）。
+ *
+ * 1. 本文が空の投稿を外す
+ * 2. 役割と本文だけを残す
+ *
+ * @example
+ * textMessagesForAI([{ role: "user", content: "", media }, { role: "user", content: "メモ" }]); // => [{ role: "user", content: "メモ" }]
+ */
+function textMessagesForAI(messages: Message[]) {
+  return messages
+    .filter((message) => message.content.trim() !== "")
+    .map(({ role, content }) => ({ role, content }));
+}
 
 type Session = {
   id: number;
@@ -106,6 +140,35 @@ export default function Home() {
     number | null
   >(null);
   const [inputMode, setInputMode] = useState<"talk" | "write">("write"); // 開くたびに「書く」から始める（選択は保存しない）
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  // 全部失敗した送信のIDと、そのときの中身（同じ中身で送り直すときだけ同じIDを使い、二重にしない）
+  const [composeRequest, setComposeRequest] = useState<ComposeRequest | null>(null);
+  // 投稿ができた送信のIDと、その作業のID（失敗した分の再送先）
+  const [createdRequests, setCreatedRequests] = useState<Record<string, number>>({});
+  const [attachNotice, setAttachNotice] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [isMediaPanelOpen, setIsMediaPanelOpen] = useState(false);
+  const [viewerItem, setViewerItem] = useState<MediaItem | null>(null);
+  const [isDeletingMedia, setIsDeletingMedia] = useState(false);
+  const [mediaDeleteError, setMediaDeleteError] = useState("");
+  const newSessionIdRef = useRef<number | null>(null);
+  // 添付が0になったとき、作業を切り替えたときは、全部失敗した送信を忘れる（次の送信は別のIDにする）
+  useEffect(() => {
+    if (attachments.length === 0) setComposeRequest(null);
+  }, [attachments.length]);
+  useEffect(() => {
+    setComposeRequest(null);
+  }, [activeSessionId]);
+  const isRetryable = (item: Attachment) => item.requestId !== null && item.requestId in createdRequests;
+  const sendableAttachments = attachments.filter((item) => !isRetryable(item));
+  // 動画のサムネイルを作っている間と、作れなかった動画がある間は送らない
+  const attachBlockReason = sendBlockReason(sendableAttachments);
+  // 送信の途中でできたサムネイルも読めるように、最新の添付を持っておく
+  const attachmentsRef = useRef(attachments);
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
 
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -126,11 +189,13 @@ export default function Home() {
   const pendingScrollRef = useRef<"bottom" | "assistant" | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCreateTodoFromMessage = async (message: Message, index: number) => {
+  const handleCreateTodoFromMessage = async (message: Message) => {
     if (!activeSession || todoDraftingMessageId !== null) return;
     setTodoDraftingMessageId(message.id);
-    const context = activeSession.messages.slice(Math.max(0, index - 3), Math.min(activeSession.messages.length, index + 4))
-      .map(({ role, content }) => ({ role, content }));
+    // 前後の文脈は本文のある投稿だけから取る
+    const textMessages = activeSession.messages.filter((item) => item.content.trim() !== "");
+    const index = textMessages.findIndex((item) => item.id === message.id);
+    const context = textMessagesForAI(textMessages.slice(Math.max(0, index - 3), Math.min(textMessages.length, index + 4)));
     let draft = { title: message.content.trim().split(/\r?\n/u)[0].slice(0, 300) || "チャットから作成したTODO", content: message.content };
     let generationError = "";
     try {
@@ -203,7 +268,8 @@ export default function Home() {
             slug: string;
             log_generated: boolean;
           }) => ({
-            id: session.id,
+            // DB の bigint は文字列で届くので、画面では数値にそろえる（送信結果の ID と比べるため）
+            id: Number(session.id),
             title: session.title,
             logType: session.log_type,
             slug: session.slug,
@@ -226,10 +292,17 @@ export default function Home() {
   const activeSession = sessions.find(
     (session) => session.id === activeSessionId,
   );
+  // 作業ごとの写真・動画（追加順）
+  const activeSessionMedia = activeSession?.messages.flatMap((message) => message.media ?? []) ?? [];
 
   // 選択したセッションのメッセージを読み込む
   useEffect(() => {
     if (activeSessionId === null) return;
+    // 写真・動画の送信で作った作業は、画面の内容が最新なので読み直さない
+    if (newSessionIdRef.current === activeSessionId) {
+      newSessionIdRef.current = null;
+      return;
+    }
 
     const loadMessages = async () => {
       try {
@@ -249,11 +322,13 @@ export default function Home() {
             role: "user" | "assistant";
             content: string;
             sources?: unknown;
+            media?: unknown;
           }) => ({
-            id: message.id,
+            id: Number(message.id),
             role: message.role,
             content: message.content,
             sources: parseChatSources(message.sources) ?? [],
+            media: toMediaItems(message.media),
           }),
         );
 
@@ -321,7 +396,8 @@ export default function Home() {
     }
 
     const session: Session = {
-      id: data.session.id,
+      // DB の bigint は文字列で届くので、画面では数値にそろえる
+      id: Number(data.session.id),
       title: data.session.title,
       logType: data.session.log_type,
       slug: data.session.slug,
@@ -393,8 +469,276 @@ export default function Home() {
       console.error(error);
     }
   };
+  /**
+   * 選んだ写真・動画を、上限の範囲で添付の一覧に積み足す。
+   *
+   * 1. 上限を超える分は、理由を表示して外す
+   * 2. 残りを一覧に足す（写真はその場でプレビューを作る）
+   * 3. 動画は、裏でサムネイルを作って差し替える
+   *
+   * @example
+   * handleAddFiles(event.target.files); // => 添付の一覧が増える
+   */
+  const handleAddFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const { accepted, rejected } = selectAttachments(sendableAttachments.length, Array.from(files));
+    setAttachNotice(rejected.map(({ name, reason }) => `${name}: ${reason}`).join("\n"));
+
+    const added: Attachment[] = accepted.map(({ file, kind }) => ({
+      localId: crypto.randomUUID(),
+      file,
+      kind,
+      previewUrl: kind === "image" ? URL.createObjectURL(file) : null,
+      thumb: null,
+      // 動画はサムネイルができるまで送らない
+      thumbStatus: kind === "video" ? "pending" : "ready",
+      clientMediaId: crypto.randomUUID(),
+      requestId: null,
+      position: null,
+      status: "idle",
+      error: "",
+    }));
+    setAttachments((current) => [...current, ...added]);
+
+    for (const item of added.filter(({ kind }) => kind === "video")) {
+      void createVideoThumbnail(item.file).then((thumb) => {
+        // 作れなかった動画は、黙って送らずに理由を出す（外すまで送信を止める）
+        setAttachments((current) => current.map((attachment) =>
+          attachment.localId !== item.localId
+            ? attachment
+            : thumb
+              ? { ...attachment, thumb, thumbStatus: "ready", previewUrl: URL.createObjectURL(thumb) }
+              : { ...attachment, thumbStatus: "failed" }));
+      });
+    }
+  };
+
+  const handleRemoveAttachment = (localId: string) => {
+    setAttachments((current) => current.filter((item) => {
+      if (item.localId !== localId) return true;
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      return false;
+    }));
+  };
+
+  /**
+   * 保存できた投稿を画面に反映する（新しい作業なら一覧に足して開く）。
+   *
+   * 1. 作業がまだ画面になければ、先頭に足す
+   * 2. 投稿を足すか、同じ投稿を差し替える
+   * 3. 作業を開いていなければ、その作業を開く
+   *
+   * @example
+   * applyUploadResult(result); // => 会話にサムネイルつきの投稿が出る
+   */
+  const applyUploadResult = (result: UploadResult) => {
+    const sessionId = Number(result.session.id);
+    const message: Message = {
+      id: Number(result.message.id),
+      role: "user",
+      content: result.message.content,
+      media: toMediaItems(result.message.media),
+    };
+
+    setSessions((current) => {
+      const base = current.some((session) => session.id === sessionId)
+        ? current
+        : [{
+            id: sessionId,
+            title: result.session.title,
+            logType: result.session.log_type,
+            slug: result.session.slug,
+            logGenerated: result.session.log_generated,
+            messages: [],
+          }, ...current];
+      const updated = base.map((session) => session.id !== sessionId ? session : {
+        ...session,
+        messages: session.messages.some((item) => item.id === message.id)
+          ? session.messages.map((item) => item.id === message.id ? message : item)
+          : [...session.messages, message],
+      });
+      return moveSessionToFront(updated, sessionId);
+    });
+    setActiveSessionId((current) => {
+      if (current !== null) return current;
+      newSessionIdRef.current = sessionId;
+      return sessionId;
+    });
+  };
+
+  /**
+   * 写真・動画を1個ずつ保存し、成功した数と保存先の作業を返す。
+   *
+   * 1. 1個ずつ送り、終わった数を表示する
+   * 2. 成功した分は一覧から外し、画面に反映する
+   * 3. 失敗した分は、理由をつけて一覧に残す
+   *
+   * @example
+   * await runUploads(items, requestId, "本文", null); // => { succeeded: 2, sessionId: 94 }
+   */
+  const runUploads = async (items: Attachment[], requestId: string, content: string, startSessionId: number | null) => {
+    let sessionId = startSessionId;
+    let succeeded = 0;
+    setUploadProgress({ done: 0, total: items.length });
+
+    for (const [index, item] of items.entries()) {
+      const position = item.position ?? index;
+      // サムネイルは、押した時点ではなく送る直前の添付から読む
+      const thumb = attachmentsRef.current.find((attachment) => attachment.localId === item.localId)?.thumb ?? item.thumb;
+      setAttachments((current) => current.map((attachment) =>
+        attachment.localId === item.localId ? { ...attachment, status: "uploading", error: "", requestId, position } : attachment));
+      try {
+        // サムネイルのない動画は送らない（一覧にサムネイルが出なくなるため）
+        if (item.kind === "video" && !thumb) throw new Error(THUMB_FAILED_MESSAGE);
+        const result = await uploadMedia({
+          clientRequestId: requestId,
+          clientMediaId: item.clientMediaId,
+          kind: item.kind,
+          file: item.file,
+          thumb,
+          position,
+          sessionId,
+          sessionTitle: createTitle(),
+          content,
+        });
+        sessionId = Number(result.session.id);
+        applyUploadResult(result);
+        succeeded++;
+        handleRemoveAttachment(item.localId);
+      } catch (error) {
+        setAttachments((current) => current.map((attachment) =>
+          attachment.localId === item.localId
+            ? { ...attachment, status: "failed", error: error instanceof Error ? error.message : "保存に失敗しました" }
+            : attachment));
+      }
+      setUploadProgress({ done: index + 1, total: items.length });
+    }
+
+    setUploadProgress(null);
+    return { succeeded, sessionId };
+  };
+
+  /**
+   * 本文（空でもよい）と写真・動画を、1件の投稿として送る。
+   *
+   * 1. 送信のIDを決める（全部失敗した後の送り直しは同じID）
+   * 2. 1個ずつ保存する
+   * 3. 1個でも成功したら本文を消し、失敗分を再送の対象にする
+   *
+   * @example
+   * await handleSendMedia(); // => 投稿が1件でき、入力欄が空になる
+   */
+  const handleSendMedia = async () => {
+    if (isSending || isAskingAI || sendableAttachments.length === 0 || attachBlockReason) return;
+    const snapshot = {
+      content: input.trim(),
+      mediaIds: sendableAttachments.map((item) => item.clientMediaId),
+      sessionId: activeSessionId,
+    };
+    // 全部失敗した送信を、本文・添付・作業を変えずに送り直すときだけ、同じIDと同じ clientMediaId を使う。
+    // 別の送信になるときは、IDも clientMediaId も作り直す（前の送信でサーバーに届いた写真と食い違わないように）
+    const plan = planSend(composeRequest, snapshot, () => crypto.randomUUID());
+    const { requestId } = plan;
+    // 別の送信になるときは、前の送信で決めた順番も使わない
+    const items = plan.reused
+      ? sendableAttachments
+      : sendableAttachments.map((item, index) => ({ ...item, position: null, clientMediaId: plan.mediaIds[index] }));
+    if (!plan.reused) {
+      // 画面の添付にも反映し、次の「何も変えない再送」と一致させる
+      const renamed = new Map(items.map((item) => [item.localId, item.clientMediaId]));
+      setAttachments((current) => current.map((attachment) =>
+        renamed.has(attachment.localId) ? { ...attachment, clientMediaId: renamed.get(attachment.localId)! } : attachment));
+    }
+    setComposeRequest(null);
+    setIsSending(true);
+
+    try {
+      const { succeeded, sessionId } = await runUploads(items, requestId, snapshot.content, activeSessionId);
+      if (succeeded > 0 && sessionId !== null) {
+        // 投稿ができたので本文は保存済み。失敗した分はこの投稿への再送になる
+        setCreatedRequests((current) => ({ ...current, [requestId]: sessionId }));
+        setInput("");
+        setAttachNotice("");
+        pendingScrollRef.current = "bottom";
+      } else {
+        // 全部失敗した。同じ中身のまま送り直すときは、このIDを使う
+        setComposeRequest({ requestId, ...snapshot, mediaIds: plan.mediaIds });
+      }
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  /**
+   * 失敗した写真・動画を、元の投稿に加えて送り直す。
+   *
+   * 1. 投稿ができた送信の、失敗した分を集める
+   * 2. 送信ごとに、同じIDで送り直す
+   *
+   * @example
+   * await handleRetryMedia(); // => 元の投稿の写真が増える
+   */
+  const handleRetryMedia = async () => {
+    if (isSending || isAskingAI) return;
+    const failed = attachments.filter((item) => item.status === "failed" && isRetryable(item));
+    if (failed.length === 0) return;
+    setIsSending(true);
+    try {
+      for (const requestId of [...new Set(failed.map((item) => item.requestId!))]) {
+        await runUploads(failed.filter((item) => item.requestId === requestId), requestId, "", createdRequests[requestId]);
+      }
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  /**
+   * 開いている写真・動画を、確認のうえで消す。
+   *
+   * 1. 確認を出し、キャンセルなら何もしない
+   * 2. 削除の API を呼び、失敗したら理由を表示する
+   * 3. 画面から消し、空になった本文なしの投稿も消す
+   *
+   * @example
+   * await handleDeleteMedia(); // => 一覧と会話から消える
+   */
+  const handleDeleteMedia = async () => {
+    // 送信中は消さない（同じ投稿への再送と重なると、保存先のファイルが残ることがある）
+    if (!viewerItem || isDeletingMedia || isSending) return;
+    const label = viewerItem.kind === "video" ? "動画" : "写真";
+    if (!window.confirm(`この${label}を削除しますか？保存先のファイルも消え、元に戻せません。`)) return;
+
+    setIsDeletingMedia(true);
+    setMediaDeleteError("");
+    try {
+      const response = await fetch(`/api/media/${viewerItem.id}`, { method: "DELETE" });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(typeof data.error === "string" ? data.error : `${label}の削除に失敗しました`);
+
+      const mediaId = viewerItem.id;
+      setSessions((current) => current.map((session) => ({
+        ...session,
+        messages: session.messages.flatMap((message) => {
+          if (!message.media?.some((item) => item.id === mediaId)) return [message];
+          // 本文のない投稿は、写真・動画がなくなったら投稿ごと消える
+          return data.messageDeleted ? [] : [{ ...message, media: message.media.filter((item) => item.id !== mediaId) }];
+        }),
+      })));
+      setViewerItem(null);
+    } catch (error) {
+      setMediaDeleteError(error instanceof Error ? error.message : `${label}の削除に失敗しました`);
+    } finally {
+      setIsDeletingMedia(false);
+    }
+  };
+
   // 送信する
   const handleSend = async () => {
+    if (sendableAttachments.length > 0) {
+      await handleSendMedia();
+      return;
+    }
+
     const content = input.trim();
 
     if (!content || isSending || isAskingAI) {
@@ -434,7 +778,7 @@ export default function Home() {
             messages: [
               ...session.messages,
               {
-                id: data.message.id,
+                id: Number(data.message.id),
                 role: data.message.role,
                 content: data.message.content,
               },
@@ -458,7 +802,8 @@ export default function Home() {
   const handleAskAI = async () => {
     const content = input.trim();
 
-    if (!content || isAskingAI || isSending) return;
+    // 写真・動画を添付している間は「話す」で送らない
+    if (!content || isAskingAI || isSending || sendableAttachments.length > 0) return;
 
     setIsAskingAI(true);
     setCategoryResult(null);
@@ -489,7 +834,7 @@ export default function Home() {
       setInput("");
 
       const userMessage: Message = {
-        id: userData.message.id,
+        id: Number(userData.message.id),
         role: userData.message.role,
         content: userData.message.content,
       };
@@ -515,7 +860,7 @@ export default function Home() {
         sessions.find((session) => session.id === sessionId)?.messages ??
         [];
 
-      const messagesForAI = [...currentMessages, userMessage];
+      const messagesForAI = textMessagesForAI([...currentMessages, userMessage]);
 
       const response = await fetch("/api/chat", {
         method: "POST",
@@ -563,7 +908,7 @@ export default function Home() {
       }
 
       const assistantMessage: Message = {
-        id: assistantData.message.id,
+        id: Number(assistantData.message.id),
         role: assistantData.message.role,
         content: assistantData.message.content,
         sources: parseChatSources(assistantData.message.sources) ?? [],
@@ -628,7 +973,7 @@ export default function Home() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          messages: activeSession.messages,
+          messages: textMessagesForAI(activeSession.messages),
           logType: activeSession.logType,
           slug: activeSession.slug,
         }),
@@ -1118,9 +1463,19 @@ export default function Home() {
               )}{" "}
             </div>{" "}
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {activeSession && (
+                <button
+                  type="button"
+                  onClick={() => setIsMediaPanelOpen(true)}
+                  className="rounded-xl border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100"
+                  aria-label={`写真・動画の一覧（${activeSessionMedia.length}件）`}
+                >
+                  写真 {activeSessionMedia.length}
+                </button>
+              )}
               <button
                 onClick={handleGenerateLog}
-                disabled={isGeneratingLog || !activeSession || activeSession.messages.length === 0}
+                disabled={isGeneratingLog || !activeSession || !activeSession.messages.some((message) => message.content.trim() !== "")}
                 className="hidden rounded-xl border border-zinc-300 px-4 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 md:block"
               >
                 {isGeneratingLog ? "生成中…" : "ログを生成"}
@@ -1187,13 +1542,16 @@ export default function Home() {
                         </ul>
                       </div>
                     )}
+                    <MessageMediaGrid media={message.media ?? []} onOpen={(item) => { setMediaDeleteError(""); setViewerItem(item); }} />
+                    {message.content.trim() !== "" && (
                     <div className="mt-2 flex justify-end">
                       <button type="button" title="TODOを作成" aria-label={todoDraftingMessageId === message.id ? "TODOを生成中" : `${message.role === "user" ? "ユーザー" : "AI"}メッセージからTODOを作成`}
-                        onClick={() => void handleCreateTodoFromMessage(message, index)}
+                        onClick={() => void handleCreateTodoFromMessage(message)}
                         disabled={todoDraftingMessageId !== null}
                         className="rounded-md p-1 text-zinc-500 hover:bg-zinc-300/60 hover:text-zinc-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500 disabled:cursor-wait disabled:opacity-50"
                       ><svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.7"><path d="M10 4v12M4 10h12" strokeLinecap="round" /></svg></button>
                     </div>
+                    )}
                   </div>
                 );
               })
@@ -1233,6 +1591,25 @@ export default function Home() {
         {/* 入力 */}
         <div className="shrink-0 border-t border-zinc-200 bg-white p-3 md:p-4">
           <div className="mx-auto flex max-w-3xl flex-col gap-2">
+            <AttachmentTray
+              items={attachments}
+              retryable={isRetryable}
+              onRemove={handleRemoveAttachment}
+              onRetry={() => void handleRetryMedia()}
+              disabled={isSending || isAskingAI}
+            />
+            {attachNotice && <p role="alert" className="whitespace-pre-wrap text-xs text-red-700">{attachNotice}</p>}
+            {uploadProgress && (
+              <p role="status" aria-live="polite" className="text-xs text-zinc-600">
+                写真・動画を送信中：{uploadProgress.done}／{uploadProgress.total}
+              </p>
+            )}
+            {inputMode === "talk" && sendableAttachments.length > 0 && (
+              <p className="text-xs text-zinc-600">写真・動画は「書く」で送信できます。</p>
+            )}
+            {inputMode === "write" && attachBlockReason && (
+              <p role="status" className="text-xs text-zinc-600">{attachBlockReason}</p>
+            )}
             <textarea
               ref={inputRef}
               value={input}
@@ -1258,9 +1635,36 @@ export default function Home() {
             />
 
             <div className="flex gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,video/*"
+                multiple
+                className="hidden"
+                onChange={(event) => {
+                  handleAddFiles(event.target.files);
+                  // 同じファイルをもう一度選べるように空にする
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isSending || isAskingAI}
+                aria-label="写真・動画を添付"
+                className="shrink-0 rounded-xl border border-zinc-300 px-4 py-2 text-lg leading-none text-zinc-700 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                ＋
+              </button>
               <button
                 onClick={inputMode === "talk" ? handleAskAI : handleSend}
-                disabled={isSending || isAskingAI || !input.trim()}
+                disabled={
+                  isSending ||
+                  isAskingAI ||
+                  (inputMode === "talk"
+                    ? !input.trim() || sendableAttachments.length > 0
+                    : (!input.trim() && sendableAttachments.length === 0) || attachBlockReason !== null)
+                }
                 className="w-full rounded-xl bg-zinc-900 px-5 py-2 text-sm text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isAskingAI || isSending ? "送信中…" : "送信"}
@@ -1426,6 +1830,23 @@ export default function Home() {
             )}
           </aside>
         </div>
+      )}
+      {isMediaPanelOpen && activeSession && (
+        <SessionMediaPanel
+          media={activeSessionMedia}
+          onOpen={(item) => { setMediaDeleteError(""); setViewerItem(item); }}
+          onClose={() => setIsMediaPanelOpen(false)}
+        />
+      )}
+      {viewerItem && (
+        <MediaViewer
+          item={viewerItem}
+          deleting={isDeletingMedia}
+          sending={isSending}
+          error={mediaDeleteError}
+          onDelete={() => void handleDeleteMedia()}
+          onClose={() => { setViewerItem(null); setMediaDeleteError(""); }}
+        />
       )}
       {todoDraft && <TodoCreateDialog title={todoDraft.title} content={todoDraft.content} saving={isCreatingTodo} errorMessage={todoCreateError} noticeMessage={todoDraftError ? `AI生成に失敗しました。元メッセージを入力しています。${todoDraftError}` : ""} onTitleChange={title => setTodoDraft(current => current ? { ...current, title } : current)} onContentChange={content => setTodoDraft(current => current ? { ...current, content } : current)} onSubmit={handleRegisterTodo} onClose={handleCloseTodoDialog} />}
     </main>

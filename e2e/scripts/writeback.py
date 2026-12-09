@@ -1,0 +1,100 @@
+# Playwright の結果（e2e/test-results/results.json）を、STケースの xlsx の「結果／実施日／備考」に書き戻す。
+# 実施者の列は変えない。一部だけ自動で確かめたケース（partial）は結果を空けたまま、備考に書く。
+#   python scripts/writeback.py            … 書き戻す
+#   python scripts/writeback.py --dry-run  … 書く内容を表示するだけ
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import openpyxl
+
+E2E = Path(__file__).resolve().parent.parent
+XLSX = E2E.parent / "docs" / "systemtest" / "worktable-media-publish-st.xlsx"
+RESULTS = E2E / "test-results" / "results.json"
+COL_ID, COL_RESULT, COL_DATE, COL_NOTE = 1, 9, 10, 11
+
+
+def chrome_version():
+    try:
+        out = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "(Get-Item 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe').VersionInfo.ProductVersion"],
+            capture_output=True, text=True, timeout=30)
+        return out.stdout.strip() or "不明"
+    except Exception:
+        return "不明"
+
+
+def walk(suite, file=None):
+    file = suite.get("file", file)
+    for spec in suite.get("specs", []):
+        yield file, spec
+    for child in suite.get("suites", []):
+        yield from walk(child, file)
+
+
+def main():
+    dry = "--dry-run" in sys.argv
+    data = json.loads(RESULTS.read_text(encoding="utf-8"))
+    run_date = datetime.fromisoformat(data["stats"]["startTime"].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
+    version = chrome_version()
+
+    cases = {}
+    for file, spec in (x for s in data["suites"] for x in walk(s)):
+        m = re.match(r"(ST-\d+)", spec["title"])
+        if not m:
+            continue
+        case = cases.setdefault(m.group(1), {"statuses": [], "partial": [], "notes": [], "file": file, "errors": []})
+        for t in spec["tests"]:
+            for a in t.get("annotations", []):
+                (case["partial"] if a["type"] == "partial" else case["notes"]).append(a.get("description", ""))
+            for r in t.get("results", []):
+                case["statuses"].append(r["status"])
+                for e in r.get("errors", []):
+                    first = (e.get("message") or "").strip().splitlines()
+                    if first:
+                        case["errors"].append(re.sub(r"\x1b\[[0-9;]*m", "", first[0])[:200])
+
+    wb = openpyxl.load_workbook(XLSX)
+    ws = wb["STケース"]
+    rows = {str(ws.cell(r, COL_ID).value).strip(): r for r in range(1, ws.max_row + 1) if ws.cell(r, COL_ID).value}
+
+    summary = {"合格": 0, "不合格": 0, "（一部・結果は空欄）": 0}
+    for case_id, case in sorted(cases.items(), key=lambda kv: int(kv[0][3:])):
+        if not case["statuses"] or any(s == "skipped" for s in case["statuses"]):
+            continue
+        passed = all(s == "passed" for s in case["statuses"])
+        base = f"Playwright（PC の Chrome {version}、e2e/{case['file']}）で自動確認。"
+        if passed and case["partial"]:
+            result, text = None, base + " ".join(case["partial"])
+            summary["（一部・結果は空欄）"] += 1
+        elif passed:
+            result, text = "合格", base
+            summary["合格"] += 1
+        else:
+            result, text = "不合格", base + "失敗: " + " / ".join(case["errors"][:2])
+            summary["不合格"] += 1
+        if case["notes"]:
+            text += " " + " ".join(case["notes"])
+        row = rows.get(case_id)
+        if row is None:
+            print(f"{case_id}: xlsx に行がありません")
+            continue
+        print(f"{case_id}: 結果={result or '（空欄）'} 実施日={run_date} 備考={text}")
+        if not dry:
+            if result:
+                ws.cell(row, COL_RESULT).value = result
+            ws.cell(row, COL_DATE).value = run_date
+            ws.cell(row, COL_NOTE).value = text
+
+    print("内訳:", summary)
+    if not dry:
+        wb.save(XLSX)
+        print(f"書き戻しました: {XLSX}")
+
+
+if __name__ == "__main__":
+    main()

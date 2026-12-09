@@ -17,11 +17,14 @@ export async function POST(request: Request) {
     if (!context.some(message => message.role === selected.role && message.content === selected.content)) {
       return NextResponse.json({ error: "選択メッセージが文脈に含まれていません" }, { status: 400 });
     }
+    // 本文のない投稿（写真・動画だけ）はTODOの元にも文脈にもしない
+    if (!selected.content.trim()) return NextResponse.json({ error: "本文のない投稿からはTODOを作成できません" }, { status: 400 });
+    const textContext = context.filter(message => message.content.trim() !== "");
     if (context.some(message => message.content.length > 20_000) || selected.content.length > 20_000) {
       return NextResponse.json({ error: "メッセージが長すぎます" }, { status: 400 });
     }
 
-    const response = await openai.responses.create({ model: "gpt-6-luna", input: buildTodoDraftPrompt(selected, context) });
+    const response = await openai.responses.create({ model: "gpt-6-luna", input: buildTodoDraftPrompt(selected, textContext) });
     const draft = parseTodoDraft(response.output_text);
     if (!draft) return NextResponse.json({ error: "AIのTODO案を読み取れませんでした" }, { status: 422 });
     return NextResponse.json({ draft });

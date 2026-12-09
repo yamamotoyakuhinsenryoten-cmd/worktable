@@ -47,7 +47,9 @@ export async function POST(request: Request) {
       );
     }
 
+    // 本文のない投稿（写真・動画だけ）はAIに渡さない
     const conversation = messages
+      .filter((message) => typeof message.content === "string" && message.content.trim() !== "")
       .map((message) => `${message.role}: ${message.content}`)
       .join("\n");
 

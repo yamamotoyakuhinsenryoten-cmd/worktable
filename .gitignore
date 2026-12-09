@@ -40,3 +40,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 credentials/mountain-book-dyeshop-8fa756f38c7c.json
+
+# e2e (Playwright)
+/e2e/node_modules/
+/e2e/.state/
+/e2e/.generated/
+/e2e/test-results/
+/e2e/playwright-report/
+/test-results/
+/playwright-report/
