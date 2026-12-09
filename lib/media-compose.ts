@@ -48,3 +48,27 @@ export function reusableRequestId(saved: ComposeRequest | null, current: Compose
   if (!current.mediaIds.every(id => savedIds.has(id))) return null;
   return saved.requestId;
 }
+
+export type SendPlan = {
+  requestId: string;
+  // 送る添付の clientMediaId（current.mediaIds と同じ順）
+  mediaIds: string[];
+  // 全部失敗した送信を、そのまま送り直すか
+  reused: boolean;
+};
+
+/**
+ * 送信の ID と、送る添付の clientMediaId を決める。
+ *
+ * 1. 全部失敗した送信を、本文・添付・作業を変えずに送り直すなら、同じ ID と同じ clientMediaId のまま（R-44）
+ * 2. それ以外（変えた、添付をなくした、作業を切り替えた、初めての送信）は、ID も clientMediaId も作り直す（R-46）
+ *    前の送信でサーバーに届いた写真と同じ clientMediaId を、別の送信で使わないため
+ *
+ * @example
+ * planSend(null, { content: "", mediaIds: ["a"], sessionId: 3 }, () => "n1"); // => { requestId: "n1", mediaIds: ["n1"], reused: false }
+ */
+export function planSend(saved: ComposeRequest | null, current: ComposeSnapshot, newId: () => string): SendPlan {
+  const reusedId = reusableRequestId(saved, current);
+  if (reusedId) return { requestId: reusedId, mediaIds: [...current.mediaIds], reused: true };
+  return { requestId: newId(), mediaIds: current.mediaIds.map(() => newId()), reused: false };
+}

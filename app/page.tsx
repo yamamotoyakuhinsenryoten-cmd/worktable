@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import TodoCreateDialog from "@/app/todos/todo-create-dialog";
 import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
-import { reusableRequestId, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
+import { planSend, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
 import { selectAttachments } from "@/lib/media-limits";
 import { createVideoThumbnail, uploadMedia, type UploadResult } from "@/lib/media-upload-client";
 import { CATEGORIES, type CategoryId } from "@/lib/categories";
@@ -635,11 +635,20 @@ export default function Home() {
       mediaIds: sendableAttachments.map((item) => item.clientMediaId),
       sessionId: activeSessionId,
     };
-    // 全部失敗した送信を、本文・添付・作業を変えずに送り直すときだけ同じIDを使う
-    const reusedId = reusableRequestId(composeRequest, snapshot);
-    const requestId = reusedId ?? crypto.randomUUID();
-    // 別の送信になるときは、前の送信で決めた順番を使わない
-    const items = reusedId ? sendableAttachments : sendableAttachments.map((item) => ({ ...item, position: null }));
+    // 全部失敗した送信を、本文・添付・作業を変えずに送り直すときだけ、同じIDと同じ clientMediaId を使う。
+    // 別の送信になるときは、IDも clientMediaId も作り直す（前の送信でサーバーに届いた写真と食い違わないように）
+    const plan = planSend(composeRequest, snapshot, () => crypto.randomUUID());
+    const { requestId } = plan;
+    // 別の送信になるときは、前の送信で決めた順番も使わない
+    const items = plan.reused
+      ? sendableAttachments
+      : sendableAttachments.map((item, index) => ({ ...item, position: null, clientMediaId: plan.mediaIds[index] }));
+    if (!plan.reused) {
+      // 画面の添付にも反映し、次の「何も変えない再送」と一致させる
+      const renamed = new Map(items.map((item) => [item.localId, item.clientMediaId]));
+      setAttachments((current) => current.map((attachment) =>
+        renamed.has(attachment.localId) ? { ...attachment, clientMediaId: renamed.get(attachment.localId)! } : attachment));
+    }
     setComposeRequest(null);
     setIsSending(true);
 
@@ -653,7 +662,7 @@ export default function Home() {
         pendingScrollRef.current = "bottom";
       } else {
         // 全部失敗した。同じ中身のまま送り直すときは、このIDを使う
-        setComposeRequest({ requestId, ...snapshot });
+        setComposeRequest({ requestId, ...snapshot, mediaIds: plan.mediaIds });
       }
     } finally {
       setIsSending(false);
