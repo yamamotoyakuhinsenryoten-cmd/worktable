@@ -1,5 +1,6 @@
 import { videoContentType, type MediaKind } from "@/lib/media-limits";
 import { applyPatches, LocationStripError, planLocationStrip } from "@/lib/mp4-location";
+import { captureThumbnail, thumbnailWithRetry, type ThumbAttempt, type ThumbReport } from "@/lib/video-thumbnail";
 
 export type UploadedMedia = {
   id: number;
@@ -26,49 +27,62 @@ export type UploadTask = {
   content: string;
 };
 
-const THUMB_SIZE = 480;
+const THUMB_TIMEOUT_MS = 10_000;
 
-/**
- * 動画の最初のほうの1コマから、サムネイルの JPEG を作る（作れなければ null）。
- *
- * 1. 動画を読み込み、0.1秒あたりに移る
- * 2. 長辺480pxの canvas に描く
- * 3. JPEG にして返す（位置情報などは入らない）
- *
- * @example
- * await createVideoThumbnail(file); // => Blob（image/jpeg）
- */
-export async function createVideoThumbnail(file: Blob): Promise<Blob | null> {
+/** 新しい <video> で、サムネイルを1回だけ試す */
+async function attemptVideoThumbnail(file: Blob): Promise<ThumbAttempt> {
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
-  video.src = url;
-
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("timeout")), 10_000);
-      video.onloadeddata = () => {
-        video.onseeked = () => { clearTimeout(timer); resolve(); };
-        video.currentTime = Math.min(0.1, (video.duration || 0) / 2);
-      };
-      video.onerror = () => { clearTimeout(timer); reject(new Error("load")); };
+    const result = captureThumbnail(video, {
+      timeoutMs: THUMB_TIMEOUT_MS,
+      now: () => performance.now(),
+      draw: (width, height) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext("2d");
+        if (!context) return Promise.resolve(null);
+        context.drawImage(video, 0, 0, width, height);
+        // canvas から作る JPEG には位置情報などのメタデータが入らない
+        return new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
+      },
     });
-    const scale = Math.min(1, THUMB_SIZE / Math.max(video.videoWidth, video.videoHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-    canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
-    // canvas から作る JPEG には位置情報などのメタデータが入らない
-    return await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
-  } catch {
-    return null;
+    video.src = url;
+    return await result;
   } finally {
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(url);
   }
+}
+
+/** サムネイル作成の結果を、決まった値と数値だけでサーバーのログに送る（届かなくても結果は変えない） */
+function sendThumbReport(payload: ThumbReport) {
+  void fetch("/api/media/failures", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
+/**
+ * 動画の1コマから、サムネイルの JPEG を作る（2回とも作れなければ null）。
+ *
+ * 1. 動画の長さがわかったら、長さの10%あたりに移る
+ * 2. 長辺480pxの canvas に描き、JPEG にする（位置情報などは入らない）
+ * 3. 作れなければ、新しい <video> で1回だけやり直す
+ * 4. 試しごとの結果（段階、かかった時間、長さ、サイズ）をサーバーのログに送る
+ *
+ * @example
+ * await createVideoThumbnail(file); // => Blob（image/jpeg）
+ */
+export async function createVideoThumbnail(file: Blob): Promise<Blob | null> {
+  return thumbnailWithRetry(() => attemptVideoThumbnail(file), file.size, sendThumbReport);
 }
 
 // ブラウザで起きた保存の失敗を、決まった値だけサーバーのログに送る（届かなくても送信の結果は変えない）
