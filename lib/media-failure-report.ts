@@ -2,8 +2,12 @@
 const STAGES = new Set(["strip_video", "upload", "upload_thumb", "video_thumb"]);
 const REASONS = new Set([
   "unreadable", "remaining", "referenced", "network", "rejected",
-  "ok", "timeout_metadata", "timeout_seek", "media_error", "empty_frame", "to_blob",
+  "ok", "timeout_metadata", "timeout_play", "timeout_seek", "media_error", "empty_frame", "to_blob",
+  "black_retry", "black_frame",
 ]);
+const PLAY_RESULTS = new Set(["played", "rejected", "skipped"]);
+const PLAY_ERRORS = new Set(["NotAllowedError", "AbortError", "NotSupportedError", "other"]);
+const METHODS = new Set(["seek", "play"]);
 
 export type FailureReport = {
   stage: string;
@@ -13,6 +17,9 @@ export type FailureReport = {
   elapsedMs?: number;
   durationSec?: number;
   sizeMb?: number;
+  play?: string;
+  playError?: string;
+  method?: string;
 };
 
 /** 範囲内の数値だけを、決まった刻みに丸めて返す（それ以外は undefined） */
@@ -26,7 +33,8 @@ function bounded(value: unknown, max: number, step: number): number | undefined 
  *
  * 1. 段階・理由・種類は、決まった値の中だけを受け取る（ほかは "unknown"）
  * 2. 何回目か（1か2）、かかった時間、動画の長さ、サイズは、範囲内の数値だけを受け取る
- * 3. それ以外の項目は捨てる
+ * 3. play() の結果と拒否の理由、使ったやり方（seek、play）は、決まった値の中だけを受け取る
+ * 4. それ以外の項目は捨てる
  *
  * @example
  * parseFailureReport({ stage: "video_thumb", reason: "timeout_seek", kind: "video", attempt: 2, elapsedMs: 10000, name: "a.mov" });
@@ -46,5 +54,8 @@ export function parseFailureReport(body: unknown): FailureReport {
   if (durationSec !== undefined) report.durationSec = durationSec;
   const sizeMb = bounded(value.sizeMb, 1_024, 0.1);
   if (sizeMb !== undefined) report.sizeMb = sizeMb;
+  if (typeof value.play === "string" && PLAY_RESULTS.has(value.play)) report.play = value.play;
+  if (typeof value.playError === "string" && PLAY_ERRORS.has(value.playError)) report.playError = value.playError;
+  if (typeof value.method === "string" && METHODS.has(value.method)) report.method = value.method;
   return report;
 }
