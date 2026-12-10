@@ -1,26 +1,25 @@
 import { NextResponse } from "next/server";
+import { parseFailureReport } from "@/lib/media-failure-report";
 
 export const runtime = "nodejs";
 
-// ブラウザで起きた保存の失敗を、決まった値だけ受け取ってサーバーのログに残す（本文・URL・ファイル名は受け取らない）
-const STAGES = new Set(["strip_video", "upload", "upload_thumb"]);
-const REASONS = new Set(["unreadable", "remaining", "referenced", "network", "rejected"]);
-
 /**
- * ブラウザで起きた保存の失敗を、サーバーのログに残す API。
+ * ブラウザで起きた保存の失敗と、動画のサムネイル作成の結果を、サーバーのログに残す API。
  *
- * 1. 段階・理由・種類を、決まった値の中から受け取る
- * 2. 操作・段階・理由だけをログに書く
+ * 1. 段階・理由・種類を決まった値の中から、時間・長さ・サイズを範囲内の数値だけ受け取る（本文・URL・ファイル名は受け取らない）
+ * 2. サムネイルを作れたときは情報として、それ以外は失敗としてログに書く
  *
  * @example
  * POST /api/media/failures { stage: "strip_video", reason: "remaining", kind: "video" } // => { logged: true }
+ * POST /api/media/failures { stage: "video_thumb", reason: "timeout_metadata", kind: "video", attempt: 1, elapsedMs: 10000, durationSec: 1.5, sizeMb: 20.1 } // => { logged: true }
  */
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => null);
-  const stage = typeof body?.stage === "string" && STAGES.has(body.stage) ? body.stage : "unknown";
-  const reason = typeof body?.reason === "string" && REASONS.has(body.reason) ? body.reason : "unknown";
-  const kind = body?.kind === "image" || body?.kind === "video" ? body.kind : "unknown";
+  const report = parseFailureReport(await request.json().catch(() => null));
 
-  console.error("Media operation failed", { operation: "save", stage, reason, kind, source: "browser" });
+  if (report.stage === "video_thumb" && report.reason === "ok") {
+    console.info("Media thumbnail created", { operation: "save", ...report, source: "browser" });
+  } else {
+    console.error("Media operation failed", { operation: "save", ...report, source: "browser" });
+  }
   return NextResponse.json({ logged: true });
 }
