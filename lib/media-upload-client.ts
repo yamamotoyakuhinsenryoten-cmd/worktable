@@ -1,6 +1,6 @@
 import { videoContentType, type MediaKind } from "@/lib/media-limits";
 import { applyPatches, LocationStripError, planLocationStrip } from "@/lib/mp4-location";
-import { captureThumbnail, thumbnailWithRetry, type ThumbAttempt, type ThumbReport } from "@/lib/video-thumbnail";
+import { captureThumbnail, isMostlyBlack, thumbnailWithRetry, type ThumbAttempt, type ThumbMethod, type ThumbReport } from "@/lib/video-thumbnail";
 
 export type UploadedMedia = {
   id: number;
@@ -27,35 +27,79 @@ export type UploadTask = {
   content: string;
 };
 
-const THUMB_TIMEOUT_MS = 10_000;
+/** 黒いかを見るために縮める大きさ（一辺の画素数） */
+const PROBE_SIZE = 16;
 
-/** 新しい <video> で、サムネイルを1回だけ試す */
-async function attemptVideoThumbnail(file: Blob): Promise<ThumbAttempt> {
-  const url = URL.createObjectURL(file);
+/** 描いた canvas を小さく縮め、ほぼ真っ黒かを見る（画素を読めなければ、黒くないとする） */
+function canvasIsBlack(source: HTMLCanvasElement): boolean {
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = PROBE_SIZE;
+    probe.height = PROBE_SIZE;
+    const context = probe.getContext("2d", { willReadFrequently: true });
+    if (!context) return false;
+    context.drawImage(source, 0, 0, PROBE_SIZE, PROBE_SIZE);
+    return isMostlyBlack(context.getImageData(0, 0, PROBE_SIZE, PROBE_SIZE).data);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * サムネイルを作るための <video> を、見えない形でページに置く。
+ * iPhone の Safari は、ページに置いていない <video> の映像のデータを読み込まないことがあるため
+ * （画面の外、1px、操作できない、読み上げない。音は出さず、全画面にもしない）
+ */
+function hiddenVideo(): HTMLVideoElement {
   const video = document.createElement("video");
   video.muted = true;
+  video.defaultMuted = true;
   video.playsInline = true;
   video.preload = "auto";
+  video.controls = false;
+  video.setAttribute("muted", "");
+  video.setAttribute("playsinline", "");
+  video.setAttribute("aria-hidden", "true");
+  video.tabIndex = -1;
+  Object.assign(video.style, {
+    position: "fixed",
+    left: "-10000px",
+    top: "0",
+    width: "1px",
+    height: "1px",
+    pointerEvents: "none",
+  });
+  document.body.appendChild(video);
+  return video;
+}
+
+/** 新しい <video> で、method のやり方でサムネイルを1回だけ試す（終わったら、失敗したときも、ページから外す） */
+async function attemptVideoThumbnail(file: Blob, method: ThumbMethod): Promise<ThumbAttempt> {
+  const url = URL.createObjectURL(file);
+  const video = hiddenVideo();
   try {
     const result = captureThumbnail(video, {
-      timeoutMs: THUMB_TIMEOUT_MS,
       now: () => performance.now(),
-      draw: (width, height) => {
+      method,
+      draw: async (width, height) => {
         const canvas = document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
         const context = canvas.getContext("2d");
-        if (!context) return Promise.resolve(null);
+        if (!context) return null;
         context.drawImage(video, 0, 0, width, height);
         // canvas から作る JPEG には位置情報などのメタデータが入らない
-        return new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
+        const thumb = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
+        return thumb ? { thumb, black: canvasIsBlack(canvas) } : null;
       },
     });
     video.src = url;
     return await result;
   } finally {
+    video.pause();
     video.removeAttribute("src");
     video.load();
+    video.remove();
     URL.revokeObjectURL(url);
   }
 }
@@ -73,16 +117,17 @@ function sendThumbReport(payload: ThumbReport) {
 /**
  * 動画の1コマから、サムネイルの JPEG を作る（2回とも作れなければ null）。
  *
- * 1. 動画の長さがわかったら、長さの10%あたりに移る
+ * 1. 見えない <video> をページに置き、長さがわかったら muted のまま少し再生して止め、映像のデータを読み込ませる
+ *    そのあと長さの10%あたりに移り、絵が実際に出るのを待つ（上限2秒）
  * 2. 長辺480pxの canvas に描き、JPEG にする（位置情報などは入らない）
- * 3. 作れなければ、新しい <video> で1回だけやり直す
- * 4. 試しごとの結果（段階、かかった時間、長さ、サイズ）をサーバーのログに送る
+ * 3. 作れないか真っ黒なら、新しい <video> で、位置に移らず0.1秒ほど再生して止めたコマを取るやり方で1回だけやり直す
+ * 4. 試しごとの結果（段階、かかった時間、長さ、サイズ、真っ黒だったか、使ったやり方、play() の結果）をサーバーのログに送る
  *
  * @example
  * await createVideoThumbnail(file); // => Blob（image/jpeg）
  */
 export async function createVideoThumbnail(file: Blob): Promise<Blob | null> {
-  return thumbnailWithRetry(() => attemptVideoThumbnail(file), file.size, sendThumbReport);
+  return thumbnailWithRetry(method => attemptVideoThumbnail(file, method), file.size, sendThumbReport);
 }
 
 // ブラウザで起きた保存の失敗を、決まった値だけサーバーのログに送る（届かなくても送信の結果は変えない）
