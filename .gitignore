@@ -49,3 +49,6 @@ credentials/mountain-book-dyeshop-8fa756f38c7c.json
 /e2e/playwright-report/
 /test-results/
 /playwright-report/
+
+# 設計書の生成物（npm run design:build で作る）
+/docs/design/dist/
