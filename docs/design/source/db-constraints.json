@@ -1,0 +1,205 @@
+[{
+  "table_name": "sessions",
+  "conname": "sessions_created_at_not_null",
+  "definition": "NOT NULL created_at"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_id_not_null",
+  "definition": "NOT NULL id"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_log_generated_not_null",
+  "definition": "NOT NULL log_generated"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_log_type_not_null",
+  "definition": "NOT NULL log_type"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_pkey",
+  "definition": "PRIMARY KEY (id)"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_slug_not_null",
+  "definition": "NOT NULL slug"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_title_not_null",
+  "definition": "NOT NULL title"
+}, {
+  "table_name": "sessions",
+  "conname": "sessions_updated_at_not_null",
+  "definition": "NOT NULL updated_at"
+}, {
+  "table_name": "messages",
+  "conname": "messages_content_not_null",
+  "definition": "NOT NULL content"
+}, {
+  "table_name": "messages",
+  "conname": "messages_created_at_not_null",
+  "definition": "NOT NULL created_at"
+}, {
+  "table_name": "messages",
+  "conname": "messages_id_not_null",
+  "definition": "NOT NULL id"
+}, {
+  "table_name": "messages",
+  "conname": "messages_pkey",
+  "definition": "PRIMARY KEY (id)"
+}, {
+  "table_name": "messages",
+  "conname": "messages_role_check",
+  "definition": "CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text])))"
+}, {
+  "table_name": "messages",
+  "conname": "messages_role_not_null",
+  "definition": "NOT NULL role"
+}, {
+  "table_name": "messages",
+  "conname": "messages_session_id_fkey",
+  "definition": "FOREIGN KEY (session_id) REFERENCES sessions(id)"
+}, {
+  "table_name": "messages",
+  "conname": "messages_session_id_not_null",
+  "definition": "NOT NULL session_id"
+}, {
+  "table_name": "category_contexts",
+  "conname": "category_contexts_body_not_null",
+  "definition": "NOT NULL body"
+}, {
+  "table_name": "category_contexts",
+  "conname": "category_contexts_category_id_not_null",
+  "definition": "NOT NULL category_id"
+}, {
+  "table_name": "category_contexts",
+  "conname": "category_contexts_pkey",
+  "definition": "PRIMARY KEY (category_id)"
+}, {
+  "table_name": "category_contexts",
+  "conname": "category_contexts_updated_at_not_null",
+  "definition": "NOT NULL updated_at"
+}, {
+  "table_name": "todos",
+  "conname": "todos_content_not_null",
+  "definition": "NOT NULL content"
+}, {
+  "table_name": "todos",
+  "conname": "todos_created_at_not_null",
+  "definition": "NOT NULL created_at"
+}, {
+  "table_name": "todos",
+  "conname": "todos_id_not_null",
+  "definition": "NOT NULL id"
+}, {
+  "table_name": "todos",
+  "conname": "todos_pkey",
+  "definition": "PRIMARY KEY (id)"
+}, {
+  "table_name": "todos",
+  "conname": "todos_status_check",
+  "definition": "CHECK ((status = ANY (ARRAY['not_started'::text, 'in_progress'::text, 'completed'::text])))"
+}, {
+  "table_name": "todos",
+  "conname": "todos_status_not_null",
+  "definition": "NOT NULL status"
+}, {
+  "table_name": "todos",
+  "conname": "todos_title_check",
+  "definition": "CHECK ((length(TRIM(BOTH FROM title)) > 0))"
+}, {
+  "table_name": "todos",
+  "conname": "todos_title_not_null",
+  "definition": "NOT NULL title"
+}, {
+  "table_name": "todos",
+  "conname": "todos_updated_at_not_null",
+  "definition": "NOT NULL updated_at"
+}, {
+  "table_name": "app_secrets",
+  "conname": "app_secrets_name_not_null",
+  "definition": "NOT NULL name"
+}, {
+  "table_name": "app_secrets",
+  "conname": "app_secrets_pkey",
+  "definition": "PRIMARY KEY (name)"
+}, {
+  "table_name": "app_secrets",
+  "conname": "app_secrets_updated_at_not_null",
+  "definition": "NOT NULL updated_at"
+}, {
+  "table_name": "app_secrets",
+  "conname": "app_secrets_value_not_null",
+  "definition": "NOT NULL value"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_check",
+  "definition": "CHECK (((status = 'pending'::text) OR (message_id IS NOT NULL)))"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_client_media_id_key",
+  "definition": "UNIQUE (client_media_id)"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_client_media_id_not_null",
+  "definition": "NOT NULL client_media_id"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_client_request_id_not_null",
+  "definition": "NOT NULL client_request_id"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_content_type_not_null",
+  "definition": "NOT NULL content_type"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_created_at_not_null",
+  "definition": "NOT NULL created_at"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_id_not_null",
+  "definition": "NOT NULL id"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_kind_check",
+  "definition": "CHECK ((kind = ANY (ARRAY['image'::text, 'video'::text])))"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_kind_not_null",
+  "definition": "NOT NULL kind"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_message_id_fkey",
+  "definition": "FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_object_key_key",
+  "definition": "UNIQUE (object_key)"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_object_key_not_null",
+  "definition": "NOT NULL object_key"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_pkey",
+  "definition": "PRIMARY KEY (id)"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_position_not_null",
+  "definition": "NOT NULL \"position\""
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_size_bytes_not_null",
+  "definition": "NOT NULL size_bytes"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_status_check",
+  "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'ready'::text])))"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_status_not_null",
+  "definition": "NOT NULL status"
+}, {
+  "table_name": "message_media",
+  "conname": "message_media_thumb_key_key",
+  "definition": "UNIQUE (thumb_key)"
+}]

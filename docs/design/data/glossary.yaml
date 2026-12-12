@@ -1,0 +1,202 @@
+# 用語一覧。会話、要件定義、報告では term の言葉を使う。
+# ui は画面に実際に出る言葉、docs は docs/requirements/ と設計の文書での呼び方、code はコードと DB での名前。
+# 読み取れないことは「要確認: 」で始める（YAML では引用符で囲む）。書き方の決まりは docs/design/README.md。
+terms:
+  - term: 作業
+    meaning: 記録をためる単位。投稿がたまり、そこからログ（記事）を1本作る。基本は1作業＝1記事（焙煎なら、焙煎して飲んで味の感想まで）。
+    ui: [作業, ＋ 新しい作業, セッション（エラーの文言だけ）]
+    docs: [作業]
+    code: [sessions, session, Session, sessionId]
+    table: sessions
+    confusable:
+      - term: ログ
+        difference: 作業は Worktable の DB にたまる記録の入れ物。ログは作業から作って、サイトに出すファイル。
+      - term: チャット
+        difference: TODO の画面の「← チャット」は、作業を選んで書くメインの画面のこと。作業1つを指すのではない。
+
+  - term: 投稿
+    meaning: 作業に1回の送信で入ったもの1件（本文と写真・動画）。「話す」で返った AI の返答も、同じ表に1件として入る。
+    ui: [メッセージ（エラーの文言だけ）]
+    docs: [投稿]
+    code: [messages, message, Message]
+    table: messages
+    confusable:
+      - term: 本文
+        difference: 投稿は1件全体。本文はその中の文字の部分。
+      - term: Instagram投稿
+        difference: 画面の「Instagram投稿」は、サイトの記事を Instagram に出すこと。Worktable の投稿とは別。
+      - term: AI の返答
+        difference: AI の返答も投稿と同じ表（messages）に入るが、本人の投稿とは role で分ける。
+
+  - term: 本文
+    meaning: 投稿の文字の部分。空でもよい（写真・動画だけの投稿では空文字）。画面には名前としては出ない（入力欄の案内は「ここに雑に書く……」）。
+    docs: [本文, メモ]
+    code: [content]
+    confusable:
+      - term: メモ
+        difference: 設計の文書では本文を「メモ」と呼ぶことがある。同じもの。
+
+  - term: AI の返答
+    meaning: 「話す」で送ったときに AI が返した文。参照したログの一覧（画面では「参照したログ」）がつくことがある。
+    ui: [参照したログ]
+    code: ["role: assistant", sources]
+    table: messages
+    confusable:
+      - term: 下書き
+        difference: 下書きも AI が作るが、投稿としては残らない。
+
+  - term: 写真・動画
+    meaning: 投稿につけた写真や動画の1個ずつ。ファイルは R2 に置き、DB には置き場所と状態を持つ。
+    ui: [写真・動画, 写真, 動画, 写真・動画を添付]
+    docs: [写真・動画, メディア]
+    code: [message_media, media, MediaItem, "kind: image / video"]
+    table: message_media
+    confusable:
+      - term: メディアを追加
+        difference: 画面の「メディアを追加」は、Google Drive から記事に写真を足す前からの機能（R-31 でなくす予定）。Worktable に入れた写真・動画とは別。
+      - term: 記事の media
+        difference: 記事ファイルの media 欄は、記事に載せる写真・動画。第2段で、写真・動画から選んで書く（予定）。
+
+  - term: サムネイル
+    meaning: 写真・動画の小さい絵。会話と一覧ではこれだけを読み込む。写真はサーバーで、動画は画面（ブラウザ）で作る。
+    ui: [サムネイル]
+    docs: [サムネイル]
+    code: [thumb_key, thumbKey]
+    confusable:
+      - term: 本体
+        difference: サムネイルは表示用の小さい絵で、本体とは別のファイル（別の名前）。
+
+  - term: 本体
+    meaning: 写真・動画のファイルそのもの。写真は長辺2400px以内の JPEG に変換したもの。タップすると写真は拡大、動画は再生される。
+    ui: [写真を拡大, 動画を再生]
+    docs: [本体]
+    code: [object_key, objectKey]
+    confusable:
+      - term: サムネイル
+        difference: 本体は大きいので、一覧ではサムネイルだけを読む。
+
+  - term: 送信
+    meaning: 入力欄の本文と写真・動画をまとめて送ること。1回の送信が投稿1件になる（R-03）。作業を開いていなければ、新しい作業を作って入れる。
+    ui: [送信, 送信中…]
+    docs: [送信]
+    code: [client_request_id, clientRequestId]
+    confusable:
+      - term: 登録
+        difference: 送信は Worktable に入れること。登録はサイトにログを書くこと。
+
+  - term: 書く
+    meaning: 送信の仕方の1つ。AI を使わず、投稿として保存するだけ。画面を開くたびに「書く」から始まる。写真・動画は「書く」でだけ送れる。
+    ui: [書く]
+    docs: [書く]
+    code: [write, inputMode]
+    confusable:
+      - term: 話す
+        difference: 書くは保存だけ。話すは AI に送り、AI の返答も保存する。
+
+  - term: 話す
+    meaning: 送信の仕方の1つ。AI と会話し、本人の投稿と AI の返答の両方を保存する。AI には、投稿から判断したカテゴリの文脈を渡す。
+    ui: [話す]
+    docs: [話す]
+    code: [talk, /api/chat]
+    confusable:
+      - term: 書く
+        difference: 話すは AI を使う。書くは使わない。
+
+  - term: ログ
+    meaning: 作業から作ってサイト（mountain-book-dyeshop）に出す記録。サイトの data/logs/<ログ種別>/<slug>.ts の1ファイル。
+    ui: [ログ, ログを生成, ログ生成済み, 参照したログ, 関連ログ・参考リンク（下書きの欄）]
+    docs: [ログ, 記事ファイル]
+    code: [log, logs, register-log]
+    confusable:
+      - term: 作業
+        difference: ログは作業から作る出力。作業は Worktable の中の入れ物。
+      - term: 記事
+        difference: ログはファイルとしての呼び方、記事はサイトで読まれるページとしての呼び方。同じものを指す。
+
+  - term: 記事
+    meaning: サイトに表示されたログ。URL は /logs/<slug>。
+    docs: [記事]
+    confusable:
+      - term: ログ
+        difference: 同じものを、サイトのページとして見たときの呼び方。
+
+  - term: ログ種別
+    meaning: ログの大きな分け方。work（焙煎・染物・縫物）、experience（コーヒー店・コーヒー豆）、development（AI・Webサイト構築）の3つ。サイトのフォルダもこれで分かれる。
+    ui: [ログ種別, work, experience, development]
+    docs: [ログ種別, 種別]
+    code: [log_type, logType, LogType]
+    confusable:
+      - term: カテゴリ
+        difference: ログ種別の中を、さらにカテゴリで分ける。
+
+  - term: カテゴリ
+    meaning: ログ種別の中の分け方（焙煎、染物、縫物、コーヒー店、コーヒー豆、AI、Webサイト構築）。一覧はコード（lib/categories.ts）にある。
+    ui: [カテゴリ, 焙煎, 染物, 縫物, コーヒー店, コーヒー豆, AI, Webサイト構築]
+    docs: [カテゴリ]
+    code: [category, CATEGORIES, CategoryId]
+    confusable:
+      - term: ログ種別
+        difference: カテゴリはログ種別より細かい分け方。
+      - term: カテゴリの文脈
+        difference: カテゴリそのものはコードにあり、DB にはカテゴリごとの文脈だけがある。
+
+  - term: カテゴリの文脈
+    meaning: 「話す」で AI に渡す、カテゴリごとの決まった前置き。全カテゴリ共通のもの（common）もある。
+    code: [category_contexts, getCategoryContext, getCommonContext]
+    table: category_contexts
+
+  - term: slug
+    meaning: ログ（記事）の名前。ファイル名と URL に使う。形式は「系統名-3桁の番号」（例 aroha-001。R-24）。今は画面で手入力し、決まっていない作業では空文字。
+    ui: [slug]
+    docs: [slug]
+    code: [slug]
+    confusable:
+      - term: 系統
+        difference: slug の末尾の「-3桁の番号」を除いた部分が系統。
+
+  - term: 系統
+    meaning: slug の末尾の「-3桁の番号」を除いた部分。同じものの続きの記事は同じ系統になる（例 aroha-001、aroha-002）。焙煎は baisen に固定。第2段で、AI が既存の系統か新しい系統かを判定する（予定。R-23〜R-25）。
+    docs: [系統]
+    confusable:
+      - term: カテゴリ
+        difference: カテゴリは決まった分け方。系統は記事の続きもの（同じ作品・同じ豆など）のまとまり。
+
+  - term: 下書き
+    meaning: ログを生成してから、サイトに登録する前に確認・直しをする中身。今は画面で持つだけで保存しない。第2段で作業ごとに1つ保存する（予定。R-21、R-22、R-36）。
+    ui: [ログ内容の確認・編集]
+    docs: [下書き]
+    code: [logDraft, draft]
+    table: log_drafts
+
+  - term: 登録
+    meaning: 下書きからログのファイルを作り、PC の隣のフォルダ（../mountain-book-dyeshop）に書くこと。push とデプロイは本人が行う。
+    ui: [サイトに登録, 登録]
+    docs: [登録, サイト登録]
+    code: [register-log, /api/register-log]
+    confusable:
+      - term: 送信
+        difference: 送信は Worktable に入れること。登録はサイトにログを書くこと。
+      - term: TODO の登録
+        difference: TODO の画面の「登録」ボタンは、チケットを保存すること。サイトへの登録とは別。
+      - term: 登録の記録
+        difference: 登録の記録は、登録したことを残すテーブル（第2段の予定）。
+
+  - term: 登録の記録
+    meaning: サイトへの登録を記録しておくもの。手直しの検出、写真つきで登録したかの判断、失敗したときの戻し、作業と slug の1対1に使う（第2段の予定。R-33、R-34、R-42、R-43）。
+    docs: [登録の記録]
+    table: log_registrations
+
+  - term: TODO
+    meaning: やることの1件。TODO の画面（/todos）で一覧・追加・状態の変更をする。投稿の「TODOを作成」から AI で案を作って追加することもできる。
+    ui: [TODO, TODOを作成, チケット, チケットを追加, 未着手, 進行中, 完了]
+    docs: [TODO]
+    code: [todos, ticket, tickets]
+    table: todos
+    confusable:
+      - term: チケット
+        difference: TODO の画面では1件を「チケット」と呼ぶ。同じもの。
+
+  - term: アプリの秘密
+    meaning: アプリが自分で更新する秘密の値を、暗号化して置いたもの。今は Instagram のアクセストークンだけ。
+    code: [app_secrets, instagram_access_token]
+    table: app_secrets
