@@ -155,7 +155,7 @@ caption { text-align: left; font-weight: bold; padding: 4px 0; }
 th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 thead th { background: var(--bg-head); white-space: nowrap; }
 tbody th { white-space: nowrap; }
-code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.85em; background: #f6f8fa; padding: 0 3px; border-radius: 3px; word-break: break-all; }
+code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.85em; background: #f6f8fa; padding: 0 3px; border-radius: 3px; overflow-wrap: anywhere; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 16px; margin: 8px 0; }
 dt { font-weight: bold; color: var(--muted); }
 dd { margin: 0; }
@@ -165,8 +165,13 @@ ul { margin: 4px 0; padding-left: 1.4em; }
 .planned-table h3 { color: var(--plan); }
 .not-yet { color: var(--muted); font-style: italic; }
 pre.mermaid { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
-nav ol { columns: 2; }
+nav > ol > li { margin: 2px 0; }
+nav ol ol { display: flex; flex-wrap: wrap; gap: 2px 20px; padding-left: 0; list-style: none; margin: 4px 0 8px; }
 .legend { color: var(--muted); font-size: 0.9rem; }
+.table-def, #glossary { overflow-x: auto; }
+.columns td:nth-child(2), .columns td:nth-child(3), .columns td:nth-child(5) { white-space: nowrap; }
+.columns td:nth-child(2) code { overflow-wrap: normal; }
+td:last-child { min-width: 16em; }
 `;
 
 /** @returns {string} */

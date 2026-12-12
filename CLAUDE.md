@@ -1,1 +1,9 @@
 @AGENTS.md
+
+## 設計書（docs/design/）
+
+- Worktable の構造（用語、テーブル、つながり）を聞かれたら、まず `docs/design/data/glossary.yaml` と `docs/design/data/tables.yaml` を読んで答える。生成した HTML（`docs/design/dist/`）は読まない。
+- 会話、要件定義、報告では、用語一覧の `term` の言葉を使う。コードや DB の名前を出すときは、用語と並べて書く（例: 作業（`sessions`））。
+- 用語一覧にない言葉が要るときは、用語一覧への追加を提案する。
+- 設計書と食い違うコードを見つけたら、そのことを伝える。
+- テーブルを変える改修では、設計書（`docs/design/data/tables.yaml` と `docs/design/source/` の JSON）も一緒に直し、`npm run design:check` を通す。書き方は `docs/design/README.md`。
