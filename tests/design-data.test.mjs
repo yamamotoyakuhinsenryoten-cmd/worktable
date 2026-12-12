@@ -13,6 +13,15 @@ test("real design is valid", () => {
   assert.deepEqual(validateDesign(loadDesign(designDir)), []);
 });
 
+test("table labels are glossary terms", () => {
+  const design = loadDesign(designDir);
+  const terms = new Set(design.glossary.map((t) => t.term));
+  assert.deepEqual(
+    design.tables.map((t) => t.label).filter((label) => !terms.has(label)),
+    [],
+  );
+});
+
 test("real design matches db schema", () => {
   const design = loadDesign(designDir);
   assert.deepEqual(diffSchema(design.tables, loadDbSchema(join(designDir, "source"))), []);
