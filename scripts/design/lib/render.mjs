@@ -1,6 +1,6 @@
 // 設計書の YAML から、1枚の HTML を作る。ER図は Mermaid（CDN）がブラウザで描く。
 // Mermaid が読み込めなくても、表は <script> なしで読める。
-import { columnKeys, parseForeignKey, toMermaidEr } from "./er.mjs";
+import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 
 const NOT_YET = "未作成（2回目以降で作る）";
 const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
@@ -215,7 +215,7 @@ export function renderHtml(design, { generatedAt }) {
 <p class="not-yet">${NOT_YET}</p>
 <h3>ER図</h3>
 <p class="legend">現状のテーブルだけを描く（予定のテーブルは描かない）。線の「||」は必ずつながる、「|o」はつながらないこともある（参照する列が空を許す）。Mermaid が読み込めないときは、元の文字のまま出る。</p>
-<pre class="mermaid">${escapeHtml(toMermaidEr(design.tables))}</pre>
+<pre class="mermaid">${escapeHtml(toDot(design.tables))}</pre>
 </section>
 <section id="glossary">
 <h2>用語一覧</h2>

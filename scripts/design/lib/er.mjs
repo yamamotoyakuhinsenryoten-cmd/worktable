@@ -1,4 +1,4 @@
-// tables.yaml の current のテーブルから、Mermaid の ER図の文字列を作る。
+// tables.yaml の current のテーブルから、Graphviz の ER図（DOT の文字列）を作る。
 
 const columnList = (text) =>
   text
@@ -49,30 +49,55 @@ export function columnKeys(table) {
   return keys;
 }
 
-const mermaidWord = (text) => String(text).replace(/[^A-Za-z0-9_]/g, "_");
+/** DOT の HTML 風ラベルと、引用符で囲んだ文字列の中に入れるための escape */
+const dotText = (text) =>
+  String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+const dotId = (text) => `"${String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+const named = (label, name) => `${dotText(label)}（${dotText(name)}）`;
 
-/** @returns {string} */
-export function toMermaidEr(tables) {
+/**
+ * 箱の見出しは「論理名（物理名）」、中の行は「論理名（物理名）｜型｜キー」。
+ * 線は参照先 → 参照元。参照先の端は、外部キーが空を許さなければ「1つだけ」、許せば「0か1」。参照元の端は「0以上」。
+ * @returns {string}
+ */
+export function toDot(tables) {
   const current = tables.filter((t) => t.status === "current");
   const names = new Set(current.map((t) => t.name));
-  const lines = ["erDiagram"];
+  const lines = [
+    "digraph er {",
+    "  rankdir=LR;",
+    '  graph [fontname="sans-serif", nodesep=0.5, ranksep=1.2];',
+    '  node [shape=plain, fontname="sans-serif", fontsize=11];',
+    '  edge [fontname="sans-serif", fontsize=10, color="#555555"];',
+  ];
   for (const table of current) {
     const keys = columnKeys(table);
-    lines.push(`  ${mermaidWord(table.name)} {`);
+    const rows = [`<tr><td colspan="3" bgcolor="#e8eef7"><b>${named(table.label, table.name)}</b></td></tr>`];
     for (const col of table.columns ?? []) {
-      const k = keys.get(col.name);
-      lines.push(`    ${mermaidWord(col.type)} ${mermaidWord(col.name)}${k ? ` ${k.join(", ")}` : ""}`);
+      rows.push(
+        `<tr><td align="left">${named(col.label, col.name)}</td><td align="left">${dotText(col.type)}</td>` +
+          `<td>${dotText((keys.get(col.name) ?? []).join(", "))}</td></tr>`,
+      );
     }
-    lines.push("  }");
+    lines.push(
+      `  ${dotId(table.name)} [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="4">${rows.join("")}</table>>];`,
+    );
   }
   for (const table of current) {
     for (const c of table.constraints ?? []) {
       const fk = parseForeignKey(c.definition);
       if (!fk || !names.has(fk.refTable)) continue;
       const optional = fk.columns.some((name) => (table.columns ?? []).find((col) => col.name === name)?.nullable);
-      const left = optional ? "|o" : "||";
-      lines.push(`  ${mermaidWord(fk.refTable)} ${left}--o{ ${mermaidWord(table.name)} : "${fk.columns.join(", ")}"`);
+      const tail = optional ? "teeodot" : "teetee";
+      lines.push(
+        `  ${dotId(fk.refTable)} -> ${dotId(table.name)} [dir=both, arrowtail=${tail}, arrowhead=crowodot, label=${dotId(fk.columns.join(", "))}];`,
+      );
     }
   }
+  lines.push("}");
   return lines.join("\n");
 }
