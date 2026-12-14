@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { toDot } from "../scripts/design/lib/er.mjs";
-import { escapeHtml, renderHtml } from "../scripts/design/lib/render.mjs";
+import { escapeHtml, renderPages } from "../scripts/design/lib/render.mjs";
 
 function design() {
   return {
@@ -65,6 +65,7 @@ function design() {
     glossary: [
       { term: "作業", meaning: "ひとまとまり", ui: ["作業"], code: ["sessions", "session"], table: "sessions" },
       { term: "投稿", meaning: "要確認: 意味", confusable: [{ term: "作業", difference: "まとまりか1回か" }] },
+      { term: "AI の返答", meaning: "AI が返した投稿", table: "messages" },
     ],
   };
 }
@@ -132,51 +133,123 @@ test("planned tables are not drawn", () => {
   assert.ok(!toDot(design().tables).includes("drafts"));
 });
 
-test("escapes html in descriptions", { todo: "Task 3" }, () => {
-  assert.equal(escapeHtml(`<a href="x">'&'</a>`), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
-  const html = renderHtml(design(), { generatedAt: "2026-12-13 10:00" });
-  assert.ok(html.includes("status &lt;&gt; &#39;ready&#39; &amp; &quot;x&quot;"), "description が escape されていない");
-  assert.ok(!html.includes("status <> 'ready'"));
-});
+const pages = () => renderPages(design(), { generatedAt: "2026-12-14 10:00" });
+const noScript = (html) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+/** id を持つ要素の開始位置から、同じ深さの閉じタグまで（section だけを数える） */
+function panel(html, id) {
+  const start = html.indexOf(`<section id="${id}"`);
+  if (start < 0) return null;
+  const end = html.indexOf("<!-- /panel -->", start);
+  return html.slice(start, end);
+}
 
-test("marks needs-confirmation text", { todo: "Task 3" }, () => {
-  const html = renderHtml(design(), { generatedAt: "2026-12-13 10:00" });
-  assert.match(html, /class="needs-check"[^>]*>要確認: 何かが分からない</);
-  assert.match(html, /class="needs-check"[^>]*>要確認: 意味</);
-});
-
-test("tables render without script", { todo: "Task 3" }, () => {
-  const html = renderHtml(design(), { generatedAt: "2026-12-13 10:00" });
-  const withoutScripts = html.replace(/<script[\s\S]*?<\/script>/g, "");
-  assert.match(withoutScripts, /<table[^>]*>[\s\S]*created_at[\s\S]*<\/table>/);
-  assert.match(withoutScripts, /<table[^>]*>[\s\S]*まとまりか1回か[\s\S]*<\/table>/);
-  const pre = /<pre class="mermaid">([\s\S]*?)<\/pre>/.exec(withoutScripts);
-  assert.ok(pre, "ER図の pre がない");
-  assert.match(pre[1], /^erDiagram/);
-  assert.ok(pre[1].includes("sessions ||--o{ messages : &quot;session_id&quot;"), pre[1]);
-});
-
-test("sections are in the agreed order", { todo: "Task 3" }, () => {
-  const html = renderHtml(design(), { generatedAt: "2026-12-13 10:00" });
-  const headings = [...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/g)].map((m) => m[1]);
-  assert.deepEqual(headings, ["目次", "全体図", "用語一覧", "テーブル定義", "API一覧", "画面一覧", "IF一覧", "方式設計"]);
-  const section = (title) => {
-    const start = html.indexOf(`>${title}</h2>`);
-    const end = html.indexOf("</section>", start);
-    return html.slice(start, end);
-  };
-  for (const title of ["API一覧", "画面一覧", "IF一覧", "方式設計"]) {
-    assert.match(section(title), /未作成（2回目以降で作る）/, title);
+test("renderPages makes the three files", () => {
+  assert.deepEqual(Object.keys(pages()).sort(), ["data.html", "glossary.html", "index.html"]);
+  for (const html of Object.values(pages())) {
+    assert.match(html, /^<!DOCTYPE html>/);
+    assert.match(html, /2026-12-14 10:00/);
   }
-  assert.match(section("全体図"), /構成図[\s\S]*未作成（2回目以降で作る）/);
 });
 
-test("links and generated time", { todo: "Task 3" }, () => {
-  const html = renderHtml(design(), { generatedAt: "2026-12-13 10:00" });
-  assert.match(html, /2026-12-13 10:00/);
-  assert.match(html, /id="table-sessions"/);
-  assert.match(html, /href="#table-sessions"/);
-  assert.match(html, /href="#tables"/);
-  // 用語一覧の対応テーブルからも飛べる
-  assert.match(html, /<a href="#table-sessions">sessions<\/a>/);
+test("index links to every page", () => {
+  const index = pages()["index.html"];
+  assert.match(index, /<a href="glossary.html">用語一覧<\/a>/);
+  assert.match(index, /<a href="data.html">データ設計<\/a>/);
+  const items = [...index.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]);
+  const item = (name) => items.find((i) => i.includes(name)) ?? "";
+  assert.match(item("用語一覧"), /<\/a>.*\S/, "用語一覧のひと言の説明がない");
+  assert.match(item("データ設計"), /<\/a>.*\S/, "データ設計のひと言の説明がない");
+  for (const name of ["API一覧", "画面一覧", "IF一覧", "方式設計"]) {
+    assert.match(item(name), /未作成（2回目以降で作る）/, name);
+  }
+});
+
+test("every page links back to index", () => {
+  for (const name of ["glossary.html", "data.html"]) {
+    assert.match(pages()[name], /<a href="index.html">/, name);
+  }
+});
+
+test("data page has an er tab and one tab per table", () => {
+  const data = pages()["data.html"];
+  const nav = /<nav class="tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(data);
+  assert.ok(nav, "タブの並びがない");
+  const tabs = [...nav[1].matchAll(/<a href="#([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)].map((m) => [m[1], m[2].replace(/<[^>]+>/g, "|").trim()]);
+  assert.deepEqual(
+    tabs.map((t) => t[0]),
+    ["er", "sessions", "messages", "message_media", "drafts"],
+  );
+  assert.equal(tabs[0][1], "ER図");
+  assert.equal(tabs[1][1], "作業（sessions）");
+  assert.match(nav[1], /href="#drafts"[^>]*>下書き（drafts）\s*<span class="planned">予定<\/span>/);
+});
+
+test("table tabs have ids matching table names", () => {
+  const data = pages()["data.html"];
+  assert.ok(panel(data, "er"), "ER図の中身がない");
+  for (const name of ["sessions", "messages", "message_media", "drafts"]) {
+    assert.ok(panel(data, name), name);
+  }
+  assert.match(panel(data, "messages"), /client_request_id/);
+  assert.ok(!panel(data, "messages").includes("message_media_pkey"), "パネルの境目がずれている");
+});
+
+test("table definition columns are in the agreed order", () => {
+  const sessions = panel(pages()["data.html"], "sessions");
+  const head = /<table class="columns">[\s\S]*?<thead>([\s\S]*?)<\/thead>/.exec(sessions);
+  assert.ok(head, sessions);
+  const titles = [...head[1].matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1]);
+  assert.deepEqual(titles, ["論理名（物理名）", "型", "キー", "空を許すか", "初期値", "取れる値", "意味"]);
+  assert.match(sessions, /作った日時（<code>created_at<\/code>）/);
+  // 参照先はキーの欄に出す
+  assert.match(panel(pages()["data.html"], "messages"), /FK → <a href="#sessions">sessions<\/a>\.id/);
+});
+
+test("all panels are in the html", () => {
+  const data = noScript(pages()["data.html"]);
+  for (const id of ["er", "sessions", "messages", "message_media", "drafts"]) {
+    const html = panel(data, id);
+    assert.ok(html, id);
+    assert.doesNotMatch(html.slice(0, html.indexOf(">")), /hidden|display/, `${id} が最初から隠れている`);
+  }
+  assert.match(panel(data, "message_media"), /<table class="columns">[\s\S]*thumb_key|<table class="columns">[\s\S]*status/);
+  // 隠すのはスクリプトが付けるクラスの下だけ
+  const style = /<style>([\s\S]*?)<\/style>/.exec(data)[1];
+  for (const rule of style.split("}").filter((r) => /display:\s*none/.test(r))) {
+    assert.match(rule, /\.tabs-on/, rule);
+  }
+});
+
+test("er falls back to dot source", () => {
+  const data = noScript(pages()["data.html"]);
+  const pre = /<pre id="er-source"[^>]*>([\s\S]*?)<\/pre>/.exec(panel(data, "er"));
+  assert.ok(pre, "ER図の pre がない");
+  assert.match(pre[1], /^digraph /);
+  assert.ok(pre[1].includes("作業（sessions）"), pre[1]);
+  assert.ok(pre[1].includes("&lt;table"), "DOT のラベルが escape されていない");
+  assert.match(pages()["data.html"], /https:\/\/cdn\.jsdelivr\.net\/npm\/@viz-js\/viz@3\.14\.0\/\+esm/);
+});
+
+test("glossary links to table tabs and back", () => {
+  const { "glossary.html": glossary, "data.html": data } = pages();
+  assert.match(glossary, /id="作業"/);
+  assert.match(glossary, /<a href="data.html#sessions">/);
+  assert.match(data, /<a href="glossary.html#作業">作業<\/a>/);
+  // 空白は id に使えないので _ にする
+  assert.match(glossary, /id="AI_の返答"/);
+  assert.match(panel(data, "messages"), /<a href="glossary.html#AI_の返答">AI の返答<\/a>/);
+  assert.ok(!panel(data, "messages").includes("glossary.html#作業"));
+});
+
+test("escapes html in descriptions", () => {
+  assert.equal(escapeHtml(`<a href="x">'&'</a>`), "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;");
+  const data = pages()["data.html"];
+  assert.ok(data.includes("status &lt;&gt; &#39;ready&#39; &amp; &quot;x&quot;"), "description が escape されていない");
+  assert.ok(!data.includes("status <> 'ready'"));
+});
+
+test("marks needs-confirmation text", () => {
+  const { "glossary.html": glossary, "data.html": data } = pages();
+  assert.match(data, /class="needs-check"[^>]*>要確認: 何かが分からない</);
+  assert.match(glossary, /class="needs-check"[^>]*>要確認: 意味</);
 });

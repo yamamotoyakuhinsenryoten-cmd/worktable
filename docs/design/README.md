@@ -1,6 +1,6 @@
 # Worktable 設計書
 
-Worktable 全体の構造（用語、テーブル、つながり）を、YAML で持ち、1枚の HTML にして見る。
+Worktable 全体の構造（用語、テーブル、つながり）を YAML で持ち、設計書ごとの HTML にして見る。
 
 ## フォルダ
 
@@ -9,7 +9,7 @@ Worktable 全体の構造（用語、テーブル、つながり）を、YAML �
 | `data/glossary.yaml` | 用語一覧 |
 | `data/tables.yaml` | テーブル定義（ER図はここから自動で描く） |
 | `source/` | 本番 DB の構造（列、制約、インデックスの JSON 3つ）と、取り直すための SQL。DB 構造の正 |
-| `dist/` | 生成した HTML。コミットしない |
+| `dist/` | 生成した HTML（`index.html`、`glossary.html`、`data.html`）。コミットしない |
 
 API一覧、画面一覧、IF一覧、方式設計は2回目以降で足す。
 
@@ -25,7 +25,13 @@ YAML の形と、YAML と `source/` の DB 構造のずれを確かめる。ず�
 npm run design:build
 ```
 
-`dist/index.html` を作る。Chrome で開いて見る。ER図はネットから Mermaid を読み込んで描く。読み込めないときは、ER図の場所に元の文字が出る（表はそのまま読める）。
+`dist/` に3つの HTML を作る。Chrome で `dist/index.html`（入口）を開いて見る。
+
+- `index.html`: 入口。各設計書へのリンク
+- `glossary.html`: 用語一覧。「テーブル」の欄からデータ設計のそのテーブルのタブに飛べる
+- `data.html`: データ設計。ER図のタブと、テーブルごとのタブ。`data.html#messages` のようにテーブル名をつけて開くと、そのテーブルのタブが開く
+
+ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中は「論理名（物理名）｜型｜キー」。読み込めないときは、ER図の場所に元の文字（DOT）が出る。スクリプトが動かないときは、タブをやめて全部を縦に並べて出す（表はそのまま読める）。
 
 ## YAML の書き方の決まり
 

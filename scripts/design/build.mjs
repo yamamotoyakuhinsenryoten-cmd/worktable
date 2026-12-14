@@ -1,11 +1,11 @@
-// 設計書の YAML から、1枚の HTML（docs/design/dist/index.html）を作る。
+// 設計書の YAML から、設計書ごとの HTML（docs/design/dist/ の index.html、glossary.html、data.html）を作る。
 // 使い方: npm run design:build
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDesign } from "./lib/load.mjs";
 import { validateDesign } from "./lib/validate.mjs";
-import { renderHtml } from "./lib/render.mjs";
+import { renderPages } from "./lib/render.mjs";
 
 const designDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "docs", "design");
 
@@ -24,9 +24,12 @@ try {
   }
   const outDir = join(designDir, "dist");
   mkdirSync(outDir, { recursive: true });
-  const outFile = join(outDir, "index.html");
-  writeFileSync(outFile, renderHtml(design, { generatedAt: localTime(new Date()) }));
-  console.log(`作りました: ${outFile}`);
+  const pages = renderPages(design, { generatedAt: localTime(new Date()) });
+  for (const [name, html] of Object.entries(pages)) {
+    const outFile = join(outDir, name);
+    writeFileSync(outFile, html);
+    console.log(`作りました: ${outFile}`);
+  }
 } catch (error) {
   console.error(error.message);
   process.exit(1);

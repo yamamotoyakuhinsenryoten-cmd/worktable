@@ -1,9 +1,9 @@
-// 設計書の YAML から、1枚の HTML を作る。ER図は Mermaid（CDN）がブラウザで描く。
-// Mermaid が読み込めなくても、表は <script> なしで読める。
+// 設計書の YAML から、設計書ごとの HTML（入口、用語一覧、データ設計）を作る。
+// ER図は Viz.js（Graphviz、CDN）がブラウザで描く。スクリプトが動かなくても、表はすべて読める。
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 
 const NOT_YET = "未作成（2回目以降で作る）";
-const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+const VIZ_URL = "https://cdn.jsdelivr.net/npm/@viz-js/viz@3.14.0/+esm";
 
 export function escapeHtml(text) {
   return String(text ?? "")
@@ -24,10 +24,15 @@ function prose(text) {
 
 const code = (text) => (text === null || text === undefined ? "" : `<code>${escapeHtml(text)}</code>`);
 const list = (value) => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
-const anchor = (name) => `table-${String(name).replace(/[^A-Za-z0-9_-]/g, "_")}`;
-const tableLink = (name, known) =>
-  known.has(name) ? `<a href="#${anchor(name)}">${escapeHtml(name)}</a>` : escapeHtml(name);
+/** 用語の id。用語の文字をそのまま使う。ただし空白は id に使えないので _ にする */
+const termId = (term) => String(term).replace(/\s+/g, "_");
+/** テーブルのタブへのリンク。prefix は別ページから飛ぶときの "data.html" */
+const tableLink = (name, known, prefix = "") =>
+  known.has(name) ? `<a href="${prefix}#${escapeHtml(name)}">${escapeHtml(name)}</a>` : escapeHtml(name);
 const plannedMark = '<span class="planned">予定</span>';
+const named = (label, name) => `${escapeHtml(label)}（${escapeHtml(name)}）`;
+
+// ---- 用語一覧 ----
 
 function renderGlossary(terms, known) {
   if (terms.length === 0) return "<p>まだ用語がありません。</p>";
@@ -36,13 +41,13 @@ function renderGlossary(terms, known) {
       const confusable = list(t.confusable)
         .map((c) => `<li><strong>${escapeHtml(c.term)}</strong>: ${prose(c.difference)}</li>`)
         .join("");
-      return `<tr id="term-${escapeHtml(t.term)}">
+      return `<tr id="${escapeHtml(termId(t.term))}">
 <th scope="row">${escapeHtml(t.term)}</th>
 <td>${prose(t.meaning)}</td>
 <td>${list(t.ui).map(escapeHtml).join("、")}</td>
 <td>${list(t.docs).map(escapeHtml).join("、")}</td>
 <td>${list(t.code).map(code).join(" ")}</td>
-<td>${t.table ? tableLink(t.table, known) : ""}</td>
+<td>${t.table ? tableLink(t.table, known, "data.html") : ""}</td>
 <td>${confusable ? `<ul>${confusable}</ul>` : ""}</td>
 </tr>`;
     })
@@ -55,16 +60,19 @@ ${rows}
 </table>`;
 }
 
+// ---- データ設計 ----
+
 function renderTableSummary(tables) {
   const rows = tables
     .map(
-      (t) => `<tr><th scope="row"><a href="#${anchor(t.name)}">${escapeHtml(t.name)}</a></th><td>${escapeHtml(t.label)}</td><td>${
+      (t) => `<tr><th scope="row"><a href="#${escapeHtml(t.name)}">${named(t.label, t.name)}</a></th><td>${
         t.status === "planned" ? plannedMark : "現状"
       }</td><td>${prose(t.description)}</td></tr>`,
     )
     .join("\n");
   return `<table class="summary">
-<thead><tr><th>テーブル</th><th>日本語名</th><th>状態</th><th>目的</th></tr></thead>
+<caption>テーブルの一覧</caption>
+<thead><tr><th>テーブル</th><th>状態</th><th>目的</th></tr></thead>
 <tbody>
 ${rows}
 </tbody>
@@ -85,16 +93,23 @@ ${rows}
 </table>`;
 }
 
-function renderTable(table, known) {
-  const head = `<h3>${escapeHtml(table.label)}（<code>${escapeHtml(table.name)}</code>）${
+function renderTable(table, known, terms) {
+  const head = `<h2>${escapeHtml(table.label)}（<code>${escapeHtml(table.name)}</code>）${
     table.status === "planned" ? ` ${plannedMark}` : ""
-  }</h3>`;
+  }</h2>`;
   const facts = [`<dt>目的</dt><dd>${prose(table.description)}</dd>`];
   if (table.created_by) facts.push(`<dt>作ったところ</dt><dd>${prose(table.created_by)}</dd>`);
-  const dl = `<dl>${facts.join("")}</dl>`;
-  if (table.status === "planned") {
-    return `<section id="${anchor(table.name)}" class="table-def planned-table">\n${head}\n${dl}\n</section>`;
+  const related = terms.filter((t) => t.table === table.name);
+  if (related.length > 0) {
+    facts.push(
+      `<dt>用語</dt><dd>${related
+        .map((t) => `<a href="glossary.html#${escapeHtml(termId(t.term))}">${escapeHtml(t.term)}</a>`)
+        .join("、")}</dd>`,
+    );
   }
+  const dl = `<dl>${facts.join("")}</dl>`;
+  const open = `<section id="${escapeHtml(table.name)}" class="panel table-def${table.status === "planned" ? " planned-table" : ""}">`;
+  if (table.status === "planned") return `${open}\n${head}\n${dl}\n</section><!-- /panel -->`;
 
   const keys = columnKeys(table);
   const refs = new Map();
@@ -102,19 +117,23 @@ function renderTable(table, known) {
     const fk = parseForeignKey(c.definition);
     if (!fk) continue;
     fk.columns.forEach((col, i) => {
-      const target = `${tableLink(fk.refTable, known)}.${escapeHtml(fk.refColumns[i] ?? "")}`;
+      const target = `FK → ${tableLink(fk.refTable, known)}.${escapeHtml(fk.refColumns[i] ?? "")}`;
       refs.set(col, fk.rest ? `${target}<br><small>${escapeHtml(fk.rest)}</small>` : target);
     });
   }
+  const keyCell = (name) => {
+    const parts = (keys.get(name) ?? []).filter((k) => k !== "FK" || !refs.has(name));
+    if (refs.has(name)) parts.push(refs.get(name));
+    return parts.join("<br>");
+  };
   const rows = (table.columns ?? [])
     .map(
       (c) => `<tr>
-<th scope="row"><code>${escapeHtml(c.name)}</code></th>
+<th scope="row">${escapeHtml(c.label)}（<code>${escapeHtml(c.name)}</code>）</th>
 <td><code>${escapeHtml(c.type)}</code></td>
+<td>${keyCell(c.name)}</td>
 <td>${c.nullable ? "許す" : "許さない"}</td>
 <td>${c.default === null || c.default === undefined ? "" : code(c.default)}</td>
-<td>${(keys.get(c.name) ?? []).join(" ")}</td>
-<td>${refs.get(c.name) ?? ""}</td>
 <td>${list(c.values).map(code).join(" ")}</td>
 <td>${prose(c.description)}</td>
 </tr>`,
@@ -122,33 +141,35 @@ function renderTable(table, known) {
     .join("\n");
   const columns = `<table class="columns">
 <caption>列</caption>
-<thead><tr><th>列名</th><th>型</th><th>空</th><th>初期値</th><th>キー</th><th>参照先</th><th>取れる値</th><th>意味</th></tr></thead>
+<thead><tr><th>論理名（物理名）</th><th>型</th><th>キー</th><th>空を許すか</th><th>初期値</th><th>取れる値</th><th>意味</th></tr></thead>
 <tbody>
 ${rows}
 </tbody>
 </table>`;
   const notes = list(table.notes);
   const notesHtml = notes.length
-    ? `<h4>気づいたこと</h4>\n<ul class="notes">${notes.map((n) => `<li>${prose(n)}</li>`).join("")}</ul>`
+    ? `<h3>気づいたこと</h3>\n<ul class="notes">${notes.map((n) => `<li>${prose(n)}</li>`).join("")}</ul>`
     : "";
-  return `<section id="${anchor(table.name)}" class="table-def">
+  return `${open}
 ${head}
 ${dl}
 ${columns}
-${renderNamed(table.constraints, "制約（NOT NULL は列の「空」に表す）")}
+${renderNamed(table.constraints, "制約（NOT NULL は列の「空を許すか」に表す）")}
 ${renderNamed(table.indexes, "インデックス")}
 ${notesHtml}
-</section>`;
+</section><!-- /panel -->`;
 }
 
+// ---- 共通 ----
+
 const STYLE = `
-:root { --line: #d0d4da; --muted: #5b6470; --bg-head: #f3f5f8; --warn-bg: #fff3cd; --warn-line: #d39e00; --plan: #6f42c1; }
+:root { --line: #d0d4da; --muted: #5b6470; --bg-head: #f3f5f8; --warn-bg: #fff3cd; --warn-line: #d39e00; --plan: #6f42c1; --accent: #1f5fbf; }
 * { box-sizing: border-box; }
 body { font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; line-height: 1.6; color: #1d2430; margin: 0 auto; padding: 24px 32px 80px; max-width: 1400px; }
 h1 { font-size: 1.6rem; margin: 0 0 4px; }
-h2 { font-size: 1.3rem; border-bottom: 2px solid #1d2430; padding-bottom: 4px; margin-top: 48px; }
-h3 { font-size: 1.1rem; margin-top: 32px; }
-h4 { font-size: 1rem; margin: 16px 0 4px; }
+h2 { font-size: 1.3rem; border-bottom: 2px solid #1d2430; padding-bottom: 4px; margin-top: 32px; }
+h3 { font-size: 1rem; margin: 16px 0 4px; }
+.crumbs { margin: 0 0 8px; font-size: 0.9rem; }
 .generated { color: var(--muted); margin: 0; }
 table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 0.9rem; }
 caption { text-align: left; font-weight: bold; padding: 4px 0; }
@@ -162,93 +183,167 @@ dd { margin: 0; }
 ul { margin: 4px 0; padding-left: 1.4em; }
 .needs-check { background: var(--warn-bg); border-left: 4px solid var(--warn-line); padding: 0 6px; display: inline-block; }
 .planned { display: inline-block; color: #fff; background: var(--plan); border-radius: 4px; padding: 0 8px; font-size: 0.8rem; font-weight: bold; vertical-align: middle; }
-.planned-table h3 { color: var(--plan); }
+.planned-table h2 { color: var(--plan); }
 .not-yet { color: var(--muted); font-style: italic; }
-pre.mermaid { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
-nav > ol > li { margin: 2px 0; }
-nav ol ol { display: flex; flex-wrap: wrap; gap: 2px 20px; padding-left: 0; list-style: none; margin: 4px 0 8px; }
 .legend { color: var(--muted); font-size: 0.9rem; }
-.table-def, #glossary { overflow-x: auto; }
-.columns td:nth-child(2), .columns td:nth-child(3), .columns td:nth-child(5) { white-space: nowrap; }
+.pages > li { margin: 6px 0; }
+.table-def, .glossary-wrap { overflow-x: auto; }
+.columns td:nth-child(2), .columns td:nth-child(4), .columns td:nth-child(5) { white-space: nowrap; }
 .columns td:nth-child(2) code { overflow-wrap: normal; }
 td:last-child { min-width: 16em; }
+pre.dot { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
+.er-figure { overflow: auto; border: 1px solid var(--line); padding: 16px; background: #fff; }
+.er-figure svg { max-width: none; height: auto; }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0 0; padding: 0; }
+nav.tabs a { padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px 6px 0 0; text-decoration: none; color: #1d2430; background: var(--bg-head); white-space: nowrap; }
+nav.tabs a[aria-selected="true"] { background: #fff; border-color: var(--accent); border-bottom-color: #fff; color: var(--accent); font-weight: bold; }
+.panels { border-top: 1px solid var(--accent); }
+.panel { padding-top: 4px; }
+.tabs-on .panel:not(.active) { display: none; }
+.tabs-on .panel > h2:first-child { margin-top: 16px; }
 `;
 
-/** @returns {string} */
-export function renderHtml(design, { generatedAt }) {
-  const known = new Set(design.tables.map((t) => t.name));
-  const tocTables = design.tables
-    .map((t) => `<li><a href="#${anchor(t.name)}">${escapeHtml(t.label)}（${escapeHtml(t.name)}）</a>${t.status === "planned" ? ` ${plannedMark}` : ""}</li>`)
-    .join("");
+const LEGEND = `<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
+
+function page({ title, generatedAt, crumbs, body, scripts = "" }) {
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Worktable 設計書</title>
+<title>${escapeHtml(title)} - Worktable 設計書</title>
 <style>${STYLE}</style>
 </head>
 <body>
 <header>
-<h1>Worktable 設計書</h1>
+${crumbs ? `<p class="crumbs">${crumbs}</p>` : ""}
+<h1>${escapeHtml(title)}</h1>
 <p class="generated">生成日時: ${escapeHtml(generatedAt)}（docs/design/data の YAML から自動で作成。この HTML は直さない）</p>
-<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>
 </header>
 <main>
-<section id="toc">
-<h2>目次</h2>
-<nav>
-<ol>
-<li><a href="#overview">全体図</a></li>
-<li><a href="#glossary">用語一覧</a></li>
-<li><a href="#tables">テーブル定義</a><ol>${tocTables}</ol></li>
-<li><a href="#api">API一覧</a></li>
-<li><a href="#screens">画面一覧</a></li>
-<li><a href="#interfaces">IF一覧</a></li>
-<li><a href="#architecture">方式設計</a></li>
-</ol>
-</nav>
-</section>
-<section id="overview">
-<h2>全体図</h2>
-<h3>構成図</h3>
-<p class="not-yet">${NOT_YET}</p>
-<h3>ER図</h3>
-<p class="legend">現状のテーブルだけを描く（予定のテーブルは描かない）。線の「||」は必ずつながる、「|o」はつながらないこともある（参照する列が空を許す）。Mermaid が読み込めないときは、元の文字のまま出る。</p>
-<pre class="mermaid">${escapeHtml(toDot(design.tables))}</pre>
-</section>
-<section id="glossary">
-<h2>用語一覧</h2>
-${renderGlossary(design.glossary, known)}
-</section>
-<section id="tables">
-<h2>テーブル定義</h2>
-${renderTableSummary(design.tables)}
-${design.tables.map((t) => renderTable(t, known)).join("\n")}
-</section>
-<section id="api">
-<h2>API一覧</h2>
-<p class="not-yet">${NOT_YET}</p>
-</section>
-<section id="screens">
-<h2>画面一覧</h2>
-<p class="not-yet">${NOT_YET}</p>
-</section>
-<section id="interfaces">
-<h2>IF一覧</h2>
-<p class="not-yet">${NOT_YET}</p>
-</section>
-<section id="architecture">
-<h2>方式設計</h2>
-<p class="not-yet">${NOT_YET}</p>
-</section>
+${body}
 </main>
-<script type="module">
-import mermaid from "${MERMAID_URL}";
-mermaid.initialize({ startOnLoad: false, securityLevel: "strict", er: { useMaxWidth: false } });
-await mermaid.run({ querySelector: "pre.mermaid" });
-</script>
+${scripts}
 </body>
 </html>
 `;
+}
+
+const BACK = '<a href="index.html">Worktable 設計書（入口）</a>';
+
+function renderIndex(generatedAt) {
+  const later = ["API一覧", "画面一覧", "IF一覧", "方式設計"]
+    .map((name) => `<li>${name}: <span class="not-yet">${NOT_YET}</span></li>`)
+    .join("\n");
+  return page({
+    title: "Worktable 設計書",
+    generatedAt,
+    body: `${LEGEND}
+<section id="pages">
+<h2>設計書</h2>
+<ul class="pages">
+<li><a href="glossary.html">用語一覧</a>: Worktable で使う言葉と、画面・会話・コードでの呼び方、紛らわしい言葉との違い。</li>
+<li><a href="data.html">データ設計</a>: ER図と、テーブルごとの定義（列、制約、インデックス、気づいたこと）。</li>
+${later}
+</ul>
+</section>`,
+  });
+}
+
+function renderGlossaryPage(design, known, generatedAt) {
+  return page({
+    title: "用語一覧",
+    generatedAt,
+    crumbs: `${BACK} ／ <a href="data.html">データ設計</a>`,
+    body: `${LEGEND}
+<p class="legend">「テーブル」の欄から、データ設計のそのテーブルのタブに飛べる。</p>
+<div class="glossary-wrap">
+${renderGlossary(design.glossary, known)}
+</div>`,
+  });
+}
+
+// タブ: スクリプトが動くときだけ、body に tabs-on を付けてタブにする。動かなければ全部を縦に並べたまま。
+const TAB_SCRIPT = `<script>
+(function () {
+  var panels = Array.prototype.slice.call(document.querySelectorAll(".panel"));
+  var tabs = Array.prototype.slice.call(document.querySelectorAll("nav.tabs a"));
+  if (panels.length === 0) return;
+  function idOf(hash) {
+    var id = decodeURIComponent(String(hash || "").replace(/^#/, ""));
+    return panels.some(function (p) { return p.id === id; }) ? id : null;
+  }
+  function show(id) {
+    panels.forEach(function (p) { p.classList.toggle("active", p.id === id); });
+    tabs.forEach(function (a) { a.setAttribute("aria-selected", a.getAttribute("href") === "#" + id ? "true" : "false"); });
+  }
+  document.body.classList.add("tabs-on");
+  show(idOf(location.hash) || panels[0].id);
+  tabs.forEach(function (a) {
+    a.addEventListener("click", function (event) {
+      var id = idOf(a.getAttribute("href"));
+      if (!id) return;
+      event.preventDefault();
+      if (location.hash !== "#" + id) history.pushState(null, "", "#" + id);
+      show(id);
+    });
+  });
+  window.addEventListener("popstate", function () { show(idOf(location.hash) || panels[0].id); });
+  window.addEventListener("hashchange", function () { var id = idOf(location.hash); if (id) show(id); });
+})();
+</script>`;
+
+// ER図: Viz.js が読めたら、DOT の元の文字（pre）を SVG に差し替える。失敗したら pre を残す。
+const VIZ_SCRIPT = `<script type="module">
+import { instance } from "${VIZ_URL}";
+const pre = document.getElementById("er-source");
+instance()
+  .then((viz) => {
+    const figure = document.createElement("div");
+    figure.className = "er-figure";
+    figure.appendChild(viz.renderSVGElement(pre.textContent));
+    pre.replaceWith(figure);
+    document.getElementById("er-fallback-note")?.remove();
+  })
+  .catch((error) => console.warn("ER図を描けませんでした。DOT の文字のまま出します。", error));
+</script>`;
+
+function renderDataPage(design, known, generatedAt) {
+  const tabs = [
+    `<a href="#er">ER図</a>`,
+    ...design.tables.map(
+      (t) => `<a href="#${escapeHtml(t.name)}">${named(t.label, t.name)}${t.status === "planned" ? ` ${plannedMark}` : ""}</a>`,
+    ),
+  ].join("\n");
+  const er = `<section id="er" class="panel">
+<h2>ER図</h2>
+<p class="legend">現状のテーブルだけを描く（予定のテーブルは描かない）。箱の中は「論理名（物理名）｜型｜キー」。線は参照される側から参照する側へ引き、参照される側の端は「|（ちょうど1つ）」か、参照する列が空を許すときは「○|（0か1）」、参照する側の端は「○と三つ又（0以上）」。線の文字は外部キーの列名。</p>
+<p class="legend" id="er-fallback-note">図が出ないときは、Graphviz（Viz.js）を CDN から読めていない。下は図の元の文字（DOT）。</p>
+<pre id="er-source" class="dot">${escapeHtml(toDot(design.tables))}</pre>
+${renderTableSummary(design.tables)}
+</section><!-- /panel -->`;
+  return page({
+    title: "データ設計",
+    generatedAt,
+    crumbs: `${BACK} ／ <a href="glossary.html">用語一覧</a>`,
+    body: `${LEGEND}
+<nav class="tabs" aria-label="データ設計のタブ">
+${tabs}
+</nav>
+<div class="panels">
+${er}
+${design.tables.map((t) => renderTable(t, known, design.glossary)).join("\n")}
+</div>`,
+    scripts: `${TAB_SCRIPT}\n${VIZ_SCRIPT}`,
+  });
+}
+
+/** @returns {Record<"index.html" | "glossary.html" | "data.html", string>} */
+export function renderPages(design, { generatedAt }) {
+  const known = new Set(design.tables.map((t) => t.name));
+  return {
+    "index.html": renderIndex(generatedAt),
+    "glossary.html": renderGlossaryPage(design, known, generatedAt),
+    "data.html": renderDataPage(design, known, generatedAt),
+  };
 }
