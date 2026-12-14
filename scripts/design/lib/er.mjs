@@ -59,6 +59,20 @@ const dotText = (text) =>
 const dotId = (text) => `"${String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const named = (label, name) => `${dotText(label)}（${dotText(name)}）`;
 
+const FONT_SIZE = 11;
+/**
+ * セルの幅の下限（pt）。Viz.js は日本語の文字幅を狭く見積もり、字が隣のセルにはみ出すため、自前で見積もって付ける。
+ * 全角は1文字 = 文字の大きさ、半角は 0.62 倍で数え、左右の余白を足す。
+ */
+function cellWidth(text, scale = 1) {
+  let width = 0;
+  for (const ch of String(text ?? "")) {
+    const c = ch.codePointAt(0);
+    width += (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xff60) ? 1 : 0.62;
+  }
+  return Math.ceil(width * FONT_SIZE * scale) + 12;
+}
+
 /**
  * 箱の見出しは「論理名（物理名）」、中の行は「論理名（物理名）｜型｜キー」。
  * 線は参照先 → 参照元。参照先の端は、外部キーが空を許さなければ「1つだけ」、許せば「0か1」。参照元の端は「0以上」。
@@ -71,15 +85,17 @@ export function toDot(tables) {
     "digraph er {",
     "  rankdir=LR;",
     '  graph [fontname="sans-serif", nodesep=0.5, ranksep=1.2];',
-    '  node [shape=plain, fontname="sans-serif", fontsize=11];',
+    `  node [shape=plain, fontname="sans-serif", fontsize=${FONT_SIZE}];`,
     '  edge [fontname="sans-serif", fontsize=10, color="#555555"];',
   ];
   for (const table of current) {
     const keys = columnKeys(table);
-    const rows = [`<tr><td colspan="3" bgcolor="#e8eef7"><b>${named(table.label, table.name)}</b></td></tr>`];
+    const title = `${table.label}（${table.name}）`;
+    const rows = [`<tr><td colspan="3" bgcolor="#e8eef7" width="${cellWidth(title, 1.1)}"><b>${named(table.label, table.name)}</b></td></tr>`];
     for (const col of table.columns ?? []) {
       rows.push(
-        `<tr><td align="left">${named(col.label, col.name)}</td><td align="left">${dotText(col.type)}</td>` +
+        `<tr><td align="left" width="${cellWidth(`${col.label}（${col.name}）`)}">${named(col.label, col.name)}</td>` +
+          `<td align="left" width="${cellWidth(col.type)}">${dotText(col.type)}</td>` +
           `<td>${dotText((keys.get(col.name) ?? []).join(", "))}</td></tr>`,
       );
     }

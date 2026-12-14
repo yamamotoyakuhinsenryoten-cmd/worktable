@@ -3,6 +3,7 @@
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 
 const NOT_YET = "未作成（2回目以降で作る）";
+const SITE = "Worktable 設計書";
 const VIZ_URL = "https://cdn.jsdelivr.net/npm/@viz-js/viz@3.14.0/+esm";
 
 export function escapeHtml(text) {
@@ -211,7 +212,7 @@ function page({ title, generatedAt, crumbs, body, scripts = "" }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(title)} - Worktable 設計書</title>
+<title>${escapeHtml(title === SITE ? SITE : `${title} - ${SITE}`)}</title>
 <style>${STYLE}</style>
 </head>
 <body>
@@ -236,7 +237,7 @@ function renderIndex(generatedAt) {
     .map((name) => `<li>${name}: <span class="not-yet">${NOT_YET}</span></li>`)
     .join("\n");
   return page({
-    title: "Worktable 設計書",
+    title: SITE,
     generatedAt,
     body: `${LEGEND}
 <section id="pages">

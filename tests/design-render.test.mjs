@@ -253,3 +253,19 @@ test("marks needs-confirmation text", () => {
   assert.match(data, /class="needs-check"[^>]*>要確認: 何かが分からない</);
   assert.match(glossary, /class="needs-check"[^>]*>要確認: 意味</);
 });
+
+test("dot cells are wide enough for japanese text", () => {
+  // Viz.js は日本語の文字幅を狭く見積もるので、セルに幅の下限を付ける（全角は1文字 = 文字の大きさで数える）
+  const dot = toDot(design().tables);
+  const cell = /<td[^>]*width="(\d+)"[^>]*>作業の番号（session_id）<\/td>/.exec(dot);
+  assert.ok(cell, "論理名のセルに width がない");
+  assert.ok(Number(cell[1]) >= 8 * 11 + 10 * 6, cell[0]);
+  const title = /<td[^>]*width="(\d+)"[^>]*><b>写真・動画（message_media）<\/b>/.exec(dot);
+  assert.ok(title, "見出しのセルに width がない");
+});
+
+test("page titles do not repeat the site name", () => {
+  const p = pages();
+  assert.match(p["index.html"], /<title>Worktable 設計書<\/title>/);
+  assert.match(p["data.html"], /<title>データ設計 - Worktable 設計書<\/title>/);
+});
