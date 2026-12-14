@@ -15,7 +15,7 @@ function design() {
         status: "current",
         description: "作業",
         created_by: "不明",
-        columns: [{ name: "id", type: "bigint", nullable: false, default: null, description: "番号" }],
+        columns: [{ name: "id", label: "番号", type: "bigint", nullable: false, default: null, description: "番号" }],
         constraints: [{ name: "sessions_pkey", definition: "PRIMARY KEY (id)" }],
         indexes: [],
       },
@@ -26,8 +26,8 @@ function design() {
         description: "投稿",
         created_by: "不明",
         columns: [
-          { name: "id", type: "bigint", nullable: false, default: null, description: "番号" },
-          { name: "session_id", type: "bigint", nullable: false, default: null, description: "作業", values: [] },
+          { name: "id", label: "番号", type: "bigint", nullable: false, default: null, description: "番号" },
+          { name: "session_id", label: "作業の番号", type: "bigint", nullable: false, default: null, description: "作業", values: [] },
         ],
         constraints: [
           { name: "messages_session_id_fkey", definition: "FOREIGN KEY (session_id) REFERENCES sessions(id)", description: "x" },
@@ -69,6 +69,16 @@ test("requires fields for current tables", () => {
   const errors = validateDesign(d);
   assert.ok(errors.some((e) => e.includes("tables[0]") && e.includes("label")), errors.join("\n"));
   assert.ok(errors.some((e) => e.includes("tables[0].columns[0]") && e.includes("nullable")), errors.join("\n"));
+});
+
+test("requires column labels for current tables", () => {
+  const d = design();
+  delete d.tables[0].columns[0].label;
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.includes("tables[0].columns[0]") && e.includes("label")), errors.join("\n"));
+  const blank = design();
+  blank.tables[1].columns[1].label = " ";
+  assert.ok(validateDesign(blank).some((e) => e.includes("tables[1].columns[1]") && e.includes("label")));
 });
 
 test("rejects wrong value kinds", () => {

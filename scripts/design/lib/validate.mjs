@@ -1,7 +1,7 @@
 // tables.yaml と glossary.yaml の形を検証する。エラーは「<ファイル>: <場所>: <内容>」の形で返す。
 
 const TABLE_KEYS = ["name", "label", "status", "description", "created_by", "columns", "constraints", "indexes", "notes"];
-const COLUMN_KEYS = ["name", "type", "nullable", "default", "values", "description"];
+const COLUMN_KEYS = ["name", "label", "type", "nullable", "default", "values", "description"];
 const NAMED_KEYS = ["name", "definition", "description"];
 const TERM_KEYS = ["term", "meaning", "ui", "docs", "code", "table", "confusable"];
 const CONFUSABLE_KEYS = ["term", "difference"];
@@ -86,8 +86,8 @@ function validateTables(tables, errors) {
         table.columns.forEach((col, ci) => {
           const p = `${path}.columns[${ci}]`;
           if (!checkObject(errors, file, p, col, COLUMN_KEYS)) return;
-          requireKeys(errors, file, p, col, ["name", "type", "nullable", "default", "description"]);
-          for (const key of ["name", "type", "description"]) checkText(errors, file, p, col, key);
+          requireKeys(errors, file, p, col, ["name", "label", "type", "nullable", "default", "description"]);
+          for (const key of ["name", "label", "type", "description"]) checkText(errors, file, p, col, key);
           if ("nullable" in col && typeof col.nullable !== "boolean") {
             errors.push(`${file}: ${p}: nullable は true か false にしてください`);
           }
