@@ -200,7 +200,7 @@ apis:
   - path: /api/todos/draft
     method: POST
     label: TODO の案を作る
-    description: 選んだメッセージと、その前後のメッセージ（7件まで）から、AI に TODO の題名と内容の案を作らせて返す。保存はしない。テキストのないメッセージからは作れない。
+    description: 選んだメッセージと、画面が一緒に送るメッセージ（選んだものを含めて7件まで）から、AI に TODO の題名と内容の案を作らせて返す。保存はしない。テキストのないメッセージからは作れない。
     callers: [main]
     environment: both
     interfaces: [openai]
