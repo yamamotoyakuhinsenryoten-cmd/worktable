@@ -57,7 +57,7 @@ ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中
 | `indexes` | インデックスの配列 |
 | `notes` | 気づいたこと（文字列の配列） |
 
-- 列: `name`、`label`（論理名。短い日本語の名詞で、用語一覧の言葉を使う。例: `session_id` → 作業の番号）、`type`、`nullable`（true / false）、`default`（文字列か null）、`description` が必須。`values`（取れる値の配列）は任意。
+- 列: `name`、`label`（論理名。短い日本語の名詞で、用語一覧の言葉を使う。例: `session_id` → セッションの番号）、`type`、`nullable`（true / false）、`default`（文字列か null）、`description` が必須。`values`（取れる値の配列）は任意。
 - 制約とインデックス: `name`、`definition`（DB の定義そのまま）が必須。`description` は任意。
 - `planned` は `name`、`label`、`status`、`description` だけ。列は要件定義の後で決める。
 

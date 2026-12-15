@@ -3,9 +3,9 @@
 # 書き方の決まりは docs/design/README.md。
 tables:
   - name: sessions
-    label: 作業
+    label: セッション
     status: current
-    description: 作業のまとまり。1つの作業に投稿がたまり、そこからログ（記事）を1本作る。
+    description: 作業の1単位。1つのセッションにメッセージがたまり、そこからログ（記事）を1本作る。画面では「作業」と出る。
     created_by: 不明（migrations に作る SQL がない）
     columns:
       - name: id
@@ -13,25 +13,25 @@ tables:
         type: bigint
         nullable: false
         default: nextval('sessions_id_seq'::regclass)
-        description: 作業の番号。DB の連番で振る。
+        description: セッションの番号。DB の連番で振る。
       - name: title
-        label: 作業の名前
+        label: セッションの名前
         type: text
         nullable: false
         default: null
-        description: 作業の名前。画面で作ると、作った日時（例 2026/12/13 10:00）が入る。写真・動画の送信で作るときは画面が送った名前で、なければ「新しい作業」。
+        description: セッションの名前。画面で作ると、作った日時（例 2026/12/13 10:00）が入る。画像・動画の送信で作るときは画面が送った名前で、なければ「新しい作業」（画面の言葉）。
       - name: created_at
         label: 作った日時
         type: timestamp with time zone
         nullable: false
         default: now()
-        description: 作業を作った日時。
+        description: セッションを作った日時。
       - name: updated_at
         label: 更新した日時
         type: timestamp with time zone
         nullable: false
         default: now()
-        description: 最後に投稿した日時、または作業を直した日時。作業一覧はこの新しい順に並ぶ。
+        description: 最後にメッセージを送った日時、またはセッションを直した日時。セッションの一覧はこの新しい順に並ぶ。
       - name: log_generated
         label: ログを生成したか
         type: boolean
@@ -50,7 +50,7 @@ tables:
         type: text
         nullable: false
         default: "''::text"
-        description: 記事の slug。決まっていなければ空文字。画面上部の欄（幅 1024px 以上で出る）で手入力し、「ログを生成」のときに作業へ保存される。
+        description: 記事の slug。決まっていなければ空文字。画面上部の欄（幅 1024px 以上で出る）で手入力し、「ログを生成」のときにセッションへ保存される。
     constraints:
       - name: sessions_pkey
         definition: PRIMARY KEY (id)
@@ -60,13 +60,13 @@ tables:
     notes:
       - 作る SQL が migrations にないため、構造の根拠は DB 構造の JSON だけ。
       - log_type の値は DB では確かめておらず、コード（app/api/sessions/ の API と lib/categories.ts）だけで確かめている。
-      - slug に重複を禁じる制約がなく、決まっていないことを空文字で表している。R-43（作業と slug は1対1）を第2段で DB 側でも守るかは未決。
-      - 作業を消す処理は今のコードにない。投稿（messages）からの参照に ON DELETE の指定がない（NO ACTION）ので、投稿のある作業を消そうとすると DB がエラーで止める。
+      - slug に重複を禁じる制約がなく、決まっていないことを空文字で表している。R-43（セッションと slug は1対1）を第2段で DB 側でも守るかは未決。
+      - セッションを消す処理は今のコードにない。メッセージ（messages）からの参照に ON DELETE の指定がない（NO ACTION）ので、メッセージのあるセッションを消そうとすると DB がエラーで止める。
 
   - name: messages
-    label: 投稿
+    label: メッセージ
     status: current
-    description: 作業に入れた1回の送信（本人の投稿）と、AI の返答。写真・動画はこれにぶら下がる。
+    description: 送信1件の単位。人のメッセージと AI のメッセージを、ロールで区別して入れる。画像・動画はこれにぶら下がる。
     created_by: 不明（migrations に作る SQL がない）
     columns:
       - name: id
@@ -74,44 +74,44 @@ tables:
         type: bigint
         nullable: false
         default: nextval('messages_id_seq'::regclass)
-        description: 投稿の番号。DB の連番で振る。
+        description: メッセージの番号。DB の連番で振る。
       - name: session_id
-        label: 作業の番号
+        label: セッションの番号
         type: bigint
         nullable: false
         default: null
-        description: 投稿が入っている作業。
+        description: メッセージが入っているセッション。
       - name: content
-        label: 本文
+        label: テキスト
         type: text
         nullable: false
         default: null
-        description: 本文。本文だけの送信では空を受け付けない（API が断る）。写真・動画だけの投稿では空文字が入る。
+        description: テキスト。テキストだけの送信では空を受け付けない（API が断る）。画像・動画だけのメッセージでは空文字が入る。
       - name: created_at
         label: 作った日時
         type: timestamp with time zone
         nullable: false
         default: now()
-        description: 投稿した日時。作業の中の投稿はこの古い順に並ぶ。
+        description: メッセージを送った日時。セッションの中のメッセージはこの古い順に並ぶ。
       - name: role
-        label: だれの投稿か
+        label: ロール
         type: text
         nullable: false
         default: null
         values: [user, assistant]
-        description: だれの投稿か。user は本人（「書く」「話す」で送ったもの、写真・動画つきの送信）、assistant は「話す」で返った AI の返答。
+        description: ロール。user は人（「書く」「話す」で送ったもの、画像・動画つきの送信）、assistant は AI（「話す」で返った AI のメッセージ）。
       - name: sources
         label: 参照したログ
         type: jsonb
         nullable: true
         default: null
-        description: AI の返答が参照したログ（記事）の一覧。{slug, title} の配列。本人の投稿と、この列を足す前の投稿は null。
+        description: AI のメッセージが参照したログ（記事）の一覧。{slug, title} の配列。人のメッセージと、この列を足す前のメッセージは null。
       - name: client_request_id
         label: 送信の番号
         type: text
         nullable: true
         default: null
-        description: 写真・動画つきの送信ごとに画面が作る番号（UUID）。同じ送信をやり直しても投稿が二重にならないようにする（R-44）。本文だけの投稿と AI の返答は null。
+        description: 画像・動画つきの送信ごとに画面が作る番号（UUID）。同じ送信をやり直してもメッセージが二重にならないようにする（R-44）。テキストだけのメッセージと AI のメッセージは null。
     constraints:
       - name: messages_pkey
         definition: PRIMARY KEY (id)
@@ -119,7 +119,7 @@ tables:
         definition: CHECK ((role = ANY (ARRAY['user'::text, 'assistant'::text])))
       - name: messages_session_id_fkey
         definition: FOREIGN KEY (session_id) REFERENCES sessions(id)
-        description: ON DELETE の指定がない（NO ACTION）。投稿のある作業は消せない。
+        description: ON DELETE の指定がない（NO ACTION）。メッセージのあるセッションは消せない。
     indexes:
       - name: messages_client_request_id_key
         definition: CREATE UNIQUE INDEX messages_client_request_id_key ON public.messages USING btree (client_request_id)
@@ -128,13 +128,13 @@ tables:
         definition: CREATE UNIQUE INDEX messages_pkey ON public.messages USING btree (id)
     notes:
       - 作る SQL が migrations にないため、構造の根拠は DB 構造の JSON だけ。sources は migrations/001、client_request_id は migrations/007 で足した。
-      - content は空を許さないので、写真・動画だけの投稿は空文字で入れている（lib/media-store.ts の completeUpload。本文は前後の空白を除いて保存する）。
-      - 本文が空で、写真・動画をすべて消した投稿は、投稿ごと消える（R-19。lib/media-store.ts の deleteMedia）。
+      - content は空を許さないので、画像・動画だけのメッセージは空文字で入れている（lib/media-store.ts の completeUpload。テキストは前後の空白を除いて保存する）。
+      - テキストが空で、画像・動画をすべて消したメッセージは、メッセージごと消える（R-19。lib/media-store.ts の deleteMedia）。
 
   - name: message_media
-    label: 写真・動画
+    label: 画像・動画
     status: current
-    description: 投稿につけた写真・動画の1個ずつ。ファイルそのものは R2 に置き、ここには置き場所と状態を持つ。
+    description: メッセージに添付した画像・動画の1つずつ。ファイルそのものは R2 に置き、ここには置き場所と状態を持つ。画面では「写真・動画」と出る。
     created_by: migrations/007_add_message_media.sql
     columns:
       - name: id
@@ -142,75 +142,75 @@ tables:
         type: bigint
         nullable: false
         default: null
-        description: 写真・動画の番号。DB が自動で振る（GENERATED BY DEFAULT AS IDENTITY。そのため初期値は空に見える）。
+        description: 画像・動画の番号。DB が自動で振る（GENERATED BY DEFAULT AS IDENTITY。そのため初期値は空に見える）。
       - name: client_media_id
-        label: 写真・動画ごとの番号
+        label: 画像・動画ごとの番号
         type: text
         nullable: false
         default: null
-        description: 写真・動画1個ごとに画面が作る番号（UUID）。同じものを送り直しても行が二重にならないようにする。
+        description: 画像・動画1つごとに画面が作る番号（UUID）。同じものを送り直しても行が二重にならないようにする。
       - name: client_request_id
         label: 送信の番号
         type: text
         nullable: false
         default: null
-        description: どの送信の写真・動画か。投稿（messages）の client_request_id と同じ値。
+        description: どの送信の画像・動画か。メッセージ（messages）の client_request_id と同じ値。
       - name: message_id
-        label: 投稿の番号
+        label: メッセージの番号
         type: bigint
         nullable: true
         default: null
-        description: ついている投稿。アップロード中（pending）は空で、仕上がる（ready）と入る。
+        description: 添付先のメッセージ。アップロード中（pending）は空で、仕上がる（ready）と入る。
       - name: kind
-        label: 写真か動画か
+        label: 画像か動画か
         type: text
         nullable: false
         default: null
         values: [image, video]
-        description: 写真（image）か動画（video）か。
+        description: 画像（image）か動画（video）か。
       - name: status
         label: 状態
         type: text
         nullable: false
         default: "'pending'::text"
         values: [pending, ready]
-        description: pending はアップロード中で、一覧に出さない。ready は仕上がって投稿についたもの。1時間以上 pending のままの行は、R2 のファイルと一緒に片づける。
+        description: pending はアップロード中で、一覧に出さない。ready は仕上がってメッセージに添付されたもの。1時間以上 pending のままの行は、R2 のファイルと一緒に片づける。
       - name: position
         label: 順番
         type: integer
         nullable: false
         default: "0"
-        description: 1回の送信の中での順番（0から）。投稿の中ではこの順に並ぶ。
+        description: 1回の送信の中での順番（0から）。メッセージの中ではこの順に並ぶ。
       - name: object_key
-        label: 本体の置き場所
+        label: 画像本体・動画本体の置き場所
         type: text
         nullable: false
         default: null
-        description: 本体の R2（公開側）での置き場所。media/<UUID>.jpg、動画は media/<UUID>.mp4 か .mov。
+        description: 画像本体・動画本体の R2（公開側）での置き場所。画像は media/<UUID>.jpg、動画は media/<UUID>.mp4 か .mov。
       - name: thumb_key
         label: サムネイルの置き場所
         type: text
         nullable: true
         default: null
-        description: サムネイルの R2（公開側）での置き場所。本体とは別の UUID。サムネイルのない動画は空。
+        description: サムネイルの R2（公開側）での置き場所。画像本体・動画本体とは別の UUID。サムネイルのない動画は空。
       - name: staging_key
         label: 仮置きの場所
         type: text
         nullable: true
         default: null
-        description: 変換前の写真の仮置き場所（R2 の仮置き側、tmp/<UUID>）。仕上がると空になる。動画は使わず空。
+        description: 変換前の画像の仮置き場所（R2 の仮置き側、tmp/<UUID>）。仕上がると空になる。動画は使わず空。
       - name: content_type
         label: ファイルの種類
         type: text
         nullable: false
         default: null
-        description: ファイルの種類。写真は変換後の image/jpeg、動画は送られた種類（video/mp4、video/quicktime など）。
+        description: ファイルの種類。画像は変換後の image/jpeg、動画は送られた種類（video/mp4、video/quicktime など）。
       - name: size_bytes
         label: ファイルの大きさ
         type: bigint
         nullable: false
         default: null
-        description: 送られたファイルの大きさ（バイト）。写真は変換前の大きさ。
+        description: 送られたファイルの大きさ（バイト）。画像は変換前の大きさ。
       - name: created_at
         label: 作った日時
         type: timestamp with time zone
@@ -222,18 +222,18 @@ tables:
         type: timestamp with time zone
         nullable: true
         default: null
-        description: 仕上がって投稿についた日時。pending の間は空。
+        description: 仕上がってメッセージに添付された日時。pending の間は空。
     constraints:
       - name: message_media_check
         definition: CHECK (((status = 'pending'::text) OR (message_id IS NOT NULL)))
-        description: ready なら必ず投稿についている。
+        description: ready なら必ずメッセージに添付されている。
       - name: message_media_client_media_id_key
         definition: UNIQUE (client_media_id)
       - name: message_media_kind_check
         definition: CHECK ((kind = ANY (ARRAY['image'::text, 'video'::text])))
       - name: message_media_message_id_fkey
         definition: FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-        description: 投稿を消すと、ついている写真・動画の行も一緒に消える（R2 のファイルは消えない）。
+        description: メッセージを消すと、添付された画像・動画の行も一緒に消える（R2 のファイルは消えない）。
       - name: message_media_object_key_key
         definition: UNIQUE (object_key)
       - name: message_media_pkey
@@ -248,7 +248,7 @@ tables:
         description: 古い pending を探して片づけるため。
       - name: message_media_message_id_idx
         definition: CREATE INDEX message_media_message_id_idx ON public.message_media USING btree (message_id, "position", id)
-        description: 投稿ごとの写真・動画を順番どおりに読むため。
+        description: メッセージごとの画像・動画を順番どおりに読むため。
       - name: message_media_thumb_key_key
         definition: CREATE UNIQUE INDEX message_media_thumb_key_key ON public.message_media USING btree (thumb_key)
       - name: message_media_client_media_id_key
@@ -258,13 +258,13 @@ tables:
       - name: message_media_object_key_key
         definition: CREATE UNIQUE INDEX message_media_object_key_key ON public.message_media USING btree (object_key)
     notes:
-      - 作業（sessions）→ 投稿（messages）→ 写真・動画（message_media）の3段。写真・動画は投稿を消すと一緒に消える（ON DELETE CASCADE）。
-      - 写真・動画を1個消すときは、R2 のファイルを先に消してから行を消す（消せなければ一覧に残す。R-41）。
+      - セッション（sessions）→ メッセージ（messages）→ 画像・動画（message_media）の3段。画像・動画はメッセージを消すと一緒に消える（ON DELETE CASCADE）。
+      - 画像・動画を1つ消すときは、R2 のファイルを先に消してから行を消す（消せなければ一覧に残す。R-41）。
 
   - name: category_contexts
-    label: カテゴリの文脈
+    label: カテゴリのコンテキスト
     status: current
-    description: 「話す」で AI に渡す、カテゴリごとの決まった前置き。カテゴリそのものはコード（lib/categories.ts）にあり、ここには文脈の本文だけを持つ。
+    description: 「話す」で AI に渡す、カテゴリごとの決まった前置き。カテゴリそのものはコード（lib/categories.ts）にあり、ここにはコンテキストの中身だけを持つ。
     created_by: migrations/002_add_category_contexts.sql
     columns:
       - name: category_id
@@ -272,19 +272,19 @@ tables:
         type: text
         nullable: false
         default: null
-        description: lib/categories.ts のカテゴリの id（roasting、dyeing など）。全カテゴリ共通の文脈は common。
+        description: lib/categories.ts のカテゴリの id（roasting、dyeing など）。全カテゴリ共通のコンテキストは common。
       - name: body
-        label: 文脈
+        label: コンテキスト
         type: text
         nullable: false
         default: null
-        description: AI に渡す文脈の本文。
+        description: AI に渡すコンテキストの中身。
       - name: updated_at
         label: 入れ直した日時
         type: timestamp with time zone
         nullable: false
         default: now()
-        description: 本文を入れ直した日時（migrations の SQL で入れ直す）。
+        description: コンテキストを入れ直した日時（migrations の SQL で入れ直す）。
     constraints:
       - name: category_contexts_pkey
         definition: PRIMARY KEY (category_id)
@@ -299,7 +299,7 @@ tables:
   - name: todos
     label: TODO
     status: current
-    description: TODO の1件ずつ。画面ではチケットと呼ぶ。TODO の画面（/todos）で一覧・追加・状態の変更をし、投稿から AI で案を作って追加することもできる。
+    description: TODO の1件ずつ。画面ではチケットと呼ぶ。TODO の画面（/todos）で一覧・追加・状態の変更をし、メッセージから AI で案を作って追加することもできる。
     created_by: migrations/005_create_todos.sql
     columns:
       - name: id
@@ -354,20 +354,20 @@ tables:
         definition: CREATE UNIQUE INDEX todos_pkey ON public.todos USING btree (id)
     notes:
       - id だけが integer（IDENTITY）で、ほかのテーブルの id は bigint。
-      - ほかのテーブルとつながっていない。投稿から作った TODO も、どの投稿から作ったかは残らない。
+      - ほかのテーブルとつながっていない。メッセージから作った TODO も、どのメッセージから作ったかは残らない。
 
   - name: app_secrets
-    label: アプリの秘密
+    label: シークレット
     status: current
-    description: アプリが自分で更新する秘密の値を、暗号化して置く。今は Instagram のアクセストークンだけ。
+    description: アプリが自分で更新する秘密の値を、暗号化して置く。今は Instagram のアクセストークンだけ。R2 のシークレットアクセスキーなどの鍵は、ここではなく環境変数にある。
     created_by: migrations/006_create_app_secrets.sql
     columns:
       - name: name
-        label: 秘密の名前
+        label: シークレットの名前
         type: text
         nullable: false
         default: null
-        description: 秘密の名前。今は instagram_access_token だけ。
+        description: シークレットの名前。今は instagram_access_token だけ。
       - name: value
         label: 暗号化した値
         type: text
@@ -392,9 +392,9 @@ tables:
   - name: log_drafts
     label: 下書き
     status: planned
-    description: 仮の名前。列は第2段の要件定義の後で決める。作業ごとに1つ、「登録」を押した時点の下書きの中身（slug を含む）と、記事に載せる写真・動画の選択と順番を残す（R-21、R-22、R-36）。
+    description: 仮の名前。列は第2段の要件定義の後で決める。セッションごとに1つ、「登録」を押した時点の下書きの中身（slug を含む）と、記事に載せる画像・動画の選択と順番を残す（R-21、R-22、R-36）。
 
   - name: log_registrations
-    label: 登録の記録
+    label: 登録履歴
     status: planned
-    description: 仮の名前。列は第2段の要件定義の後で決める。サイトへの登録の記録を残し、手直しの検出（R-33）、写真つきで登録したかの判断（R-34）、途中で失敗したときの戻し（R-42）、作業と slug の1対1（R-43）に使う。
+    description: 仮の名前。列は第2段の要件定義の後で決める。いつ、どのセッションを、どの slug でサイトに登録したかと、そのとき書いたファイルの中身を、登録のたびに残す。手直しの検出（R-33）、画像つきで登録したかの判断（R-34）、途中で失敗したときの戻し（R-42）、同じ slug の重複を防ぐ（R-43）に使う。
