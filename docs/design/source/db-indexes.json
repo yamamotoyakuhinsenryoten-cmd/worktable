@@ -1,0 +1,40 @@
+[{
+  "tablename": "app_secrets",
+  "indexdef": "CREATE UNIQUE INDEX app_secrets_pkey ON public.app_secrets USING btree (name)"
+}, {
+  "tablename": "category_contexts",
+  "indexdef": "CREATE UNIQUE INDEX category_contexts_pkey ON public.category_contexts USING btree (category_id)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE INDEX message_media_pending_idx ON public.message_media USING btree (created_at) WHERE (status = 'pending'::text)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE INDEX message_media_message_id_idx ON public.message_media USING btree (message_id, \"position\", id)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE UNIQUE INDEX message_media_thumb_key_key ON public.message_media USING btree (thumb_key)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE UNIQUE INDEX message_media_client_media_id_key ON public.message_media USING btree (client_media_id)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE UNIQUE INDEX message_media_pkey ON public.message_media USING btree (id)"
+}, {
+  "tablename": "message_media",
+  "indexdef": "CREATE UNIQUE INDEX message_media_object_key_key ON public.message_media USING btree (object_key)"
+}, {
+  "tablename": "messages",
+  "indexdef": "CREATE UNIQUE INDEX messages_client_request_id_key ON public.messages USING btree (client_request_id)"
+}, {
+  "tablename": "messages",
+  "indexdef": "CREATE UNIQUE INDEX messages_pkey ON public.messages USING btree (id)"
+}, {
+  "tablename": "sessions",
+  "indexdef": "CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (id)"
+}, {
+  "tablename": "todos",
+  "indexdef": "CREATE INDEX todos_created_at_idx ON public.todos USING btree (created_at DESC, id DESC)"
+}, {
+  "tablename": "todos",
+  "indexdef": "CREATE UNIQUE INDEX todos_pkey ON public.todos USING btree (id)"
+}]
