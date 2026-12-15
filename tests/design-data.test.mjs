@@ -6,8 +6,11 @@ import { loadDesign } from "../scripts/design/lib/load.mjs";
 import { validateDesign } from "../scripts/design/lib/validate.mjs";
 import { loadDbSchema } from "../scripts/design/lib/source.mjs";
 import { diffSchema } from "../scripts/design/lib/schema-diff.mjs";
+import { scanApiRoutes, scanEnvNames } from "../scripts/design/lib/code-scan.mjs";
+import { diffCode } from "../scripts/design/lib/code-diff.mjs";
 
-const designDir = join(dirname(fileURLToPath(import.meta.url)), "..", "docs", "design");
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const designDir = join(root, "docs", "design");
 
 test("real design is valid", () => {
   assert.deepEqual(validateDesign(loadDesign(designDir)), []);
@@ -25,4 +28,9 @@ test("table labels are glossary terms", () => {
 test("real design matches db schema", () => {
   const design = loadDesign(designDir);
   assert.deepEqual(diffSchema(design.tables, loadDbSchema(join(designDir, "source"))), []);
+});
+
+test("real design matches code", () => {
+  const code = { routes: scanApiRoutes(join(root, "app")), envNames: scanEnvNames([join(root, "app"), join(root, "lib")]) };
+  assert.deepEqual(diffCode(loadDesign(designDir), code), []);
 });

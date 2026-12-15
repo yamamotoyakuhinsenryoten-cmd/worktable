@@ -1,3 +1,208 @@
 # API一覧。1件 = 1つのパスの1つのメソッド。app/api/ のコードと完全に一致させる（npm run design:check が確かめる）。
 # 言葉は用語一覧（glossary.yaml）にそろえる。分からないことは「要確認: 」で始める（YAML では引用符で囲む）。書き方の決まりは docs/design/README.md。
-apis: []
+apis:
+  - path: /api/add-log-media
+    method: POST
+    label: メディアを追加
+    description: slug と同じ名前の Google Drive のフォルダから画像・動画を読み、画像は JPEG に変換して R2 に置き、登録済みのログのファイルの media 欄に書き足す。
+    callers: [main]
+    environment: local
+    reads: [google-drive, site-files]
+    writes: [r2, site-files]
+    interfaces: [google-drive, r2, site-files]
+    status: deprecated
+    deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
+    notes:
+      - ログのファイルがサイトのリポジトリにないと断る（404）。同じログへの同時の追加も断る（409）。
+
+  - path: /api/chat
+    method: POST
+    label: 話す
+    description: メッセージを AI に送り、AI のメッセージを返す。メッセージからカテゴリを判定し、カテゴリのコンテキストを渡す。AI は必要に応じて、サイトの過去のログと GitHub のコードを読む。保存はしない（画面が続けて /api/messages で保存する）。
+    callers: [main]
+    environment: both
+    reads: [category_contexts, site-api, github-mcp]
+    interfaces: [openai, site-api, github-mcp]
+    status: current
+    notes:
+      - カテゴリが Webサイト構築のときは、リポジトリの project-context/website-development/docs/ にある文書も読んで AI に渡す。
+
+  - path: /api/cron/cleanup-media
+    method: GET
+    label: 画像・動画の後片付け
+    description: 送信の途中で止まり、1時間以上 pending のままの画像・動画を、50件まで片づける（R2 のファイルを消してから行を消す）。
+    callers: [vercel-cron]
+    environment: both
+    reads: [message_media]
+    writes: [message_media, r2]
+    interfaces: [r2]
+    status: current
+
+  - path: /api/cron/refresh-instagram-token
+    method: GET
+    label: Instagram のトークン更新
+    description: シークレットの Instagram のアクセストークンが30日たっていれば、新しいものに取り替えて保存し、結果をメールで知らせる。
+    callers: [vercel-cron]
+    environment: both
+    reads: [app_secrets]
+    writes: [app_secrets]
+    interfaces: [instagram, gmail]
+    status: current
+
+  - path: /api/log
+    method: POST
+    label: ログを生成
+    description: セッションのメッセージとログ種別、slug を受け取り、AI にログの下書きを作らせて返す。保存はしない（画面が下書きを開く）。
+    callers: [main]
+    environment: both
+    interfaces: [openai]
+    status: current
+
+  - path: /api/media/[id]
+    method: DELETE
+    label: 画像・動画を消す
+    description: 画像・動画を1つ消す。R2 のファイルを先に消し、消せたら行を消す。テキストが空で、画像・動画がなくなったメッセージは、メッセージごと消す（R-19、R-41）。
+    callers: [media-viewer]
+    environment: both
+    reads: [message_media, messages]
+    writes: [message_media, messages, r2]
+    interfaces: [r2]
+    status: current
+
+  - path: /api/media/failures
+    method: POST
+    label: 画像・動画の失敗の報告
+    description: ブラウザで起きた画像・動画の保存の失敗と、動画のサムネイル作成の結果を、決まった値だけ受け取ってサーバーのログに残す。DB には書かない。
+    callers: [main]
+    environment: both
+    status: current
+
+  - path: /api/media/uploads
+    method: POST
+    label: アップロードを始める
+    description: 画像・動画1つ分の行を pending で作り、ブラウザが R2 に直接送るための署名つき URL を返す。画像は仮置き側へ、動画は公開側へ送る（動画のサムネイルも公開側）。始める前に、古い pending を片づける。
+    callers: [main]
+    environment: both
+    reads: [message_media]
+    writes: [message_media, r2]
+    interfaces: [r2]
+    status: current
+
+  - path: /api/media/uploads/[id]/complete
+    method: POST
+    label: アップロードを仕上げる
+    description: 送り終えた画像・動画を仕上げる。画像は仮置き側から読んで JPEG とサムネイルを作り、公開側に置く。動画は位置情報が残っていないかを確かめる。そのうえで、送信の番号が同じメッセージ（なければ作る。セッションもなければ作る）に添付し、ready にする。
+    callers: [main]
+    environment: both
+    reads: [message_media, messages, sessions, r2]
+    writes: [message_media, messages, sessions, r2]
+    interfaces: [r2]
+    status: current
+    notes:
+      - 画像・動画だけのメッセージは、テキストを空文字で入れる。
+
+  - path: /api/messages
+    method: POST
+    label: メッセージを保存
+    description: メッセージ1件を保存し、セッションの更新日時を新しくする。人のメッセージ（「書く」「話す」）と、AI のメッセージ（参照したログつき）の両方に使う。
+    callers: [main]
+    environment: both
+    writes: [messages, sessions]
+    status: current
+
+  - path: /api/post-instagram
+    method: POST
+    label: Instagram に投稿
+    description: サイトのログ API から記事を読み、画像を選んで（R2 の公開側の URL を渡す）、Instagram に投稿する。トークンはシークレットから読む。
+    callers: [main]
+    environment: both
+    reads: [site-api, app_secrets]
+    interfaces: [site-api, instagram]
+    status: current
+
+  - path: /api/register-log
+    method: POST
+    label: 登録
+    description: 下書きからログのファイルを作り、PC にあるサイトのリポジトリの data/logs/ に書く。ログの一覧（index.ts）にも足す。同じ slug のファイルがあるときは、上書きしてよいと言われるまで書かない（409）。
+    callers: [log-draft]
+    environment: local
+    reads: [site-files]
+    writes: [site-files]
+    interfaces: [site-files]
+    status: current
+
+  - path: /api/sessions
+    method: GET
+    label: セッションの一覧
+    description: セッションを、更新日時の新しい順にすべて返す。
+    callers: [main]
+    environment: both
+    reads: [sessions]
+    status: current
+
+  - path: /api/sessions
+    method: POST
+    label: セッションを作る
+    description: 画面が送った名前、ログ種別、slug で、新しいセッションを作る（名前は空を断る）。
+    callers: [main]
+    environment: both
+    writes: [sessions]
+    status: current
+
+  - path: /api/sessions/[id]
+    method: PATCH
+    label: セッションを直す
+    description: セッションの名前、ログ種別、slug、ログを生成した印のうち、送られたものを直す。
+    callers: [main]
+    environment: both
+    writes: [sessions]
+    status: current
+
+  - path: /api/sessions/[id]/messages
+    method: GET
+    label: セッションのメッセージ
+    description: セッションのメッセージを古い順に返す。それぞれに、ready の画像・動画を順番どおりにつける。
+    callers: [main]
+    environment: both
+    reads: [messages, message_media]
+    status: current
+
+  - path: /api/todos
+    method: GET
+    label: TODO の一覧
+    description: TODO を新しい順にすべて返す。
+    callers: [todos]
+    environment: both
+    reads: [todos]
+    status: deprecated
+    deprecated_reason: TODO 機能は削除する予定
+
+  - path: /api/todos
+    method: POST
+    label: TODO を追加
+    description: TODO を1件追加する（状態は未着手）。
+    callers: [todo-create]
+    environment: both
+    writes: [todos]
+    status: deprecated
+    deprecated_reason: TODO 機能は削除する予定
+
+  - path: /api/todos/[id]
+    method: PATCH
+    label: TODO を直す
+    description: TODO の題名と内容、または状態を直す。
+    callers: [todos]
+    environment: both
+    writes: [todos]
+    status: deprecated
+    deprecated_reason: TODO 機能は削除する予定
+
+  - path: /api/todos/draft
+    method: POST
+    label: TODO の案を作る
+    description: 選んだメッセージと、その前後のメッセージ（7件まで）から、AI に TODO の題名と内容の案を作らせて返す。保存はしない。テキストのないメッセージからは作れない。
+    callers: [main]
+    environment: both
+    interfaces: [openai]
+    status: deprecated
+    deprecated_reason: TODO 機能は削除する予定
