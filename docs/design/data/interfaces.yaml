@@ -1,0 +1,4 @@
+# IF一覧（外とのつながり）。env には使う環境変数の名前だけを書き、値は書かない。
+# 外部サービスの鍵ではない環境変数は other_env に用途と一緒に書く。コードの process.env と完全に一致させる（npm run design:check が確かめる）。
+interfaces: []
+other_env: []
