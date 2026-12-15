@@ -206,8 +206,14 @@ nav.tabs a[aria-selected="true"] { background: #fff; border-color: var(--accent)
 tr.is-deprecated > * { background: #f7f3ea; color: #5b5040; }
 .wide { overflow-x: auto; }
 .apis td:last-child, .screens td:last-child, .interfaces td:last-child { min-width: 8em; }
-.apis td:nth-child(2), .apis td:nth-child(5) { white-space: nowrap; }
-.apis td:nth-child(4), .apis td:nth-child(6), .apis td:nth-child(7), .apis td:nth-child(8) { white-space: nowrap; }
+.apis td:nth-child(2), .apis td:nth-child(5), .interfaces td:nth-child(2) { white-space: nowrap; }
+.apis td:nth-child(3) { min-width: 22em; }
+.apis td:nth-child(4), .apis td:nth-child(6), .apis td:nth-child(7), .apis td:nth-child(8) { min-width: 8em; }
+.screens td:nth-child(2), .screens td:nth-child(3), .screens td:nth-child(4) { min-width: 14em; }
+.interfaces td:nth-child(3), .interfaces td:nth-child(4), .interfaces td:nth-child(5), .interfaces td:nth-child(7) { min-width: 12em; }
+.interfaces td:nth-child(6) code { overflow-wrap: normal; white-space: nowrap; }
+td a[href^="apis.html#"] { white-space: nowrap; }
+.apis th code { white-space: nowrap; overflow-wrap: normal; }
 `;
 
 const LEGEND = `<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
@@ -477,7 +483,7 @@ function renderInterfacesPage(design, generatedAt) {
       );
       return `<tr id="${escapeHtml(item.id)}"${rowClass(item)}>
 <th scope="row">${escapeHtml(item.label)}</th>
-<td>${item.direction === "inbound" ? "受け側（向こうから呼ばれる）" : "外へ（こちらから呼ぶ）"}</td>
+<td>${item.direction === "inbound" ? "受け側<br><small>向こうから呼ばれる</small>" : "外へ<br><small>こちらから呼ぶ</small>"}</td>
 <td>${prose(item.method)}</td>
 <td>${prose(item.exchanges)}${notesHtml(item)}</td>
 <td>${prose(item.auth)}</td>
