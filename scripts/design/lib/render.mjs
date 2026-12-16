@@ -296,17 +296,23 @@ const TAB_SCRIPT = `<script>
   }
   document.body.classList.add("tabs-on");
   show(idOf(location.hash) || panels[0].id);
-  tabs.forEach(function (a) {
+  var nav = document.querySelector("nav.tabs");
+  // タブだけでなく、パネルの中の # のリンク（ER図のタブのテーブルの一覧など）も受け止める。
+  // ブラウザに任せると、隠れたパネルに飛ぼうとして、前のパネルのスクロール位置のまま切り替わるため
+  Array.prototype.slice.call(document.querySelectorAll("a[href^='#']")).forEach(function (a) {
+    var fromTab = tabs.indexOf(a) >= 0;
     a.addEventListener("click", function (event) {
       var id = idOf(a.getAttribute("href"));
       if (!id) return;
       event.preventDefault();
       if (location.hash !== "#" + id) history.pushState(null, "", "#" + id);
       show(id);
+      // タブ以外から切り替えたときは、タブの並びが見える位置に戻す
+      if (!fromTab && nav) nav.scrollIntoView();
     });
   });
   window.addEventListener("popstate", function () { show(idOf(location.hash) || panels[0].id); });
-  window.addEventListener("hashchange", function () { var id = idOf(location.hash); if (id) show(id); });
+  window.addEventListener("hashchange", function () { var id = idOf(location.hash); if (id) { show(id); if (nav) nav.scrollIntoView(); } });
 })();
 </script>`;
 

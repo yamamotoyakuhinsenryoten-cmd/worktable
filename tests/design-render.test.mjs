@@ -472,3 +472,11 @@ test("screen page links every opener", () => {
   const row = html.slice(start, html.indexOf("</tr>", start));
   assert.match(row, /<a href="#main">[^<]*<\/a>、<a href="#log-draft">[^<]*<\/a> から開く/, row);
 });
+
+test("links inside panels switch tabs and scroll to the tabs", () => {
+  const data = pages()["data.html"];
+  const script = scriptsOf(data).find((s) => s.body.includes("tabs-on"));
+  assert.ok(script, "タブのスクリプトがない");
+  assert.match(script.body, /querySelectorAll\("a\[href\^='#'\]"\)/, "タブ以外の # のリンクも受け止める");
+  assert.match(script.body, /scrollIntoView\(/, "切り替えたらタブの並びまで戻す");
+});
