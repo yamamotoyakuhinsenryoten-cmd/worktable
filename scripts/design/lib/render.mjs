@@ -195,7 +195,7 @@ td:last-child { min-width: 16em; }
 pre.dot, pre.graphviz, pre.mermaid { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
 .er-figure, .graphviz-figure { overflow: auto; border: 1px solid var(--line); padding: 16px; background: #fff; }
 .er-figure svg, .graphviz-figure svg { max-width: none; height: auto; }
-pre.mermaid[data-processed] { background: #fff; font-family: inherit; white-space: normal; text-align: center; }
+pre.mermaid[data-processed] { background: #fff; font-family: inherit; white-space: normal; text-align: left; overflow-x: auto; }
 nav.toc ol { margin: 4px 0; padding-left: 1.6em; columns: 2; }
 .architecture section { margin-bottom: 24px; }
 .architecture h3 { font-size: 1.05rem; margin-top: 20px; }
@@ -337,7 +337,8 @@ import("${VIZ_URL}")
 const MERMAID_SCRIPT = `<script type="module">
 import("${MERMAID_URL}")
   .then(({ default: mermaid }) => {
-    mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+    // シーケンス図は横に長いので、縮めずに出し、はみ出す分は横にスクロールする
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict", sequence: { useMaxWidth: false } });
     return mermaid.run({ querySelector: "pre.mermaid" });
   })
   .then(() => document.querySelectorAll(".mermaid-fallback-note").forEach((n) => n.remove()))
