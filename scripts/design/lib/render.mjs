@@ -1,11 +1,13 @@
-// 設計書の YAML から、設計書ごとの HTML（入口、用語一覧、データ設計）を作る。
-// ER図は Viz.js（Graphviz、CDN）がブラウザで描く。スクリプトが動かなくても、表はすべて読める。
+// 設計書の YAML と方式設計の断片から、設計書ごとの HTML（入口、用語一覧、データ設計、3つの一覧、方式設計）を作る。
+// ER図と構成図は Viz.js（Graphviz、CDN）、シーケンス図は Mermaid（CDN）がブラウザで描く。
+// スクリプトが動かなくても、表と文章、図の元の文字はすべて読める。
+import { ARCHITECTURE_SECTIONS } from "./architecture.mjs";
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 import { apiId, termId } from "./ids.mjs";
 
-const NOT_YET = "未作成（3回目で作る）";
 const SITE = "Worktable 設計書";
 const VIZ_URL = "https://cdn.jsdelivr.net/npm/@viz-js/viz@3.14.0/+esm";
+const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
 
 export function escapeHtml(text) {
   return String(text ?? "")
@@ -184,16 +186,19 @@ ul { margin: 4px 0; padding-left: 1.4em; }
 .needs-check { background: var(--warn-bg); border-left: 4px solid var(--warn-line); padding: 0 6px; display: inline-block; }
 .planned { display: inline-block; color: #fff; background: var(--plan); border-radius: 4px; padding: 0 8px; font-size: 0.8rem; font-weight: bold; vertical-align: middle; }
 .planned-table h2 { color: var(--plan); }
-.not-yet { color: var(--muted); font-style: italic; }
 .legend { color: var(--muted); font-size: 0.9rem; }
 .pages > li { margin: 6px 0; }
 .table-def, .glossary-wrap { overflow-x: auto; }
 .columns td:nth-child(2), .columns td:nth-child(4), .columns td:nth-child(5) { white-space: nowrap; }
 .columns td:nth-child(2) code { overflow-wrap: normal; }
 td:last-child { min-width: 16em; }
-pre.dot { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
-.er-figure { overflow: auto; border: 1px solid var(--line); padding: 16px; background: #fff; }
-.er-figure svg { max-width: none; height: auto; }
+pre.dot, pre.graphviz, pre.mermaid { background: #fafbfc; border: 1px solid var(--line); padding: 16px; overflow-x: auto; font-size: 0.8rem; }
+.er-figure, .graphviz-figure { overflow: auto; border: 1px solid var(--line); padding: 16px; background: #fff; }
+.er-figure svg, .graphviz-figure svg { max-width: none; height: auto; }
+pre.mermaid[data-processed] { background: #fff; font-family: inherit; white-space: normal; text-align: center; }
+nav.toc ol { margin: 4px 0; padding-left: 1.6em; columns: 2; }
+.architecture section { margin-bottom: 24px; }
+.architecture h3 { font-size: 1.05rem; margin-top: 20px; }
 nav.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 16px 0 0; padding: 0; }
 nav.tabs a { padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px 6px 0 0; text-decoration: none; color: #1d2430; background: var(--bg-head); white-space: nowrap; }
 nav.tabs a[aria-selected="true"] { background: #fff; border-color: var(--accent); border-bottom-color: #fff; color: var(--accent); font-weight: bold; }
@@ -217,7 +222,7 @@ td a[href^="apis.html#"] { white-space: nowrap; }
 
 const LEGEND = `<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
 
-function page({ title, generatedAt, crumbs, body, scripts = "" }) {
+function page({ title, generatedAt, crumbs, body, scripts = "", source = "docs/design/data の YAML" }) {
   return `<!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -230,7 +235,7 @@ function page({ title, generatedAt, crumbs, body, scripts = "" }) {
 <header>
 ${crumbs ? `<p class="crumbs">${crumbs}</p>` : ""}
 <h1>${escapeHtml(title)}</h1>
-<p class="generated">生成日時: ${escapeHtml(generatedAt)}（docs/design/data の YAML から自動で作成。この HTML は直さない）</p>
+<p class="generated">生成日時: ${escapeHtml(generatedAt)}（${escapeHtml(source)} から自動で作成。この HTML は直さない）</p>
 </header>
 <main>
 ${body}
@@ -256,7 +261,7 @@ function renderIndex(generatedAt) {
 <li><a href="apis.html">API一覧</a>: app/api/ の API ごとに、何をするか、呼ぶ画面、使える環境、読み書きするデータ、外部。</li>
 <li><a href="screens.html">画面一覧</a>: 画面ごとに、何をする画面か、スマホ幅と PC 幅でできること、使う API。</li>
 <li><a href="interfaces.html">IF一覧</a>: 外とのつながりごとに、向き、方式、認証と環境変数の名前、止まったら何ができなくなるか。</li>
-<li>方式設計: <span class="not-yet">${NOT_YET}</span></li>
+<li><a href="architecture.html">方式設計</a>: 構成図、本番とローカルの違い、データの置き場所、画像・動画のアップロードとサイトへの登録の流れ、認証、失敗と後片付け、未決事項。</li>
 </ul>
 </section>`,
   });
@@ -305,19 +310,38 @@ const TAB_SCRIPT = `<script>
 })();
 </script>`;
 
-// ER図: Viz.js が読めたら、DOT の元の文字（pre）を SVG に差し替える。失敗したら pre を残す。
+// Graphviz の図（ER図、構成図）: Viz.js が読めたら、pre.graphviz の元の文字（DOT）を SVG に差し替える。
+// 図ごとに失敗を受け止め、描けなかった図は pre のまま残す。全部描けたら「図が出ないときは」の説明を消す。
 const VIZ_SCRIPT = `<script type="module">
-import { instance } from "${VIZ_URL}";
-const pre = document.getElementById("er-source");
-instance()
+import("${VIZ_URL}")
+  .then(({ instance }) => instance())
   .then((viz) => {
-    const figure = document.createElement("div");
-    figure.className = "er-figure";
-    figure.appendChild(viz.renderSVGElement(pre.textContent));
-    pre.replaceWith(figure);
-    document.getElementById("er-fallback-note")?.remove();
+    let failed = 0;
+    for (const pre of document.querySelectorAll("pre.graphviz")) {
+      try {
+        const figure = document.createElement("div");
+        figure.className = pre.id === "er-source" ? "er-figure" : "graphviz-figure";
+        figure.appendChild(viz.renderSVGElement(pre.textContent));
+        pre.replaceWith(figure);
+      } catch (error) {
+        failed += 1;
+        console.warn("Graphviz の図を描けませんでした。DOT の文字のまま出します。", error);
+      }
+    }
+    if (failed === 0) document.querySelectorAll(".graphviz-fallback-note").forEach((n) => n.remove());
   })
-  .catch((error) => console.warn("ER図を描けませんでした。DOT の文字のまま出します。", error));
+  .catch((error) => console.warn("Viz.js を読めませんでした。図は DOT の文字のまま出します。", error));
+</script>`;
+
+// シーケンス図: Mermaid が読めたら、pre.mermaid を描く。Graphviz とは別のスクリプトなので、片方が読めなくてももう片方は描ける。
+const MERMAID_SCRIPT = `<script type="module">
+import("${MERMAID_URL}")
+  .then(({ default: mermaid }) => {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+    return mermaid.run({ querySelector: "pre.mermaid" });
+  })
+  .then(() => document.querySelectorAll(".mermaid-fallback-note").forEach((n) => n.remove()))
+  .catch((error) => console.warn("Mermaid で図を描けませんでした。図は元の文字のまま出します。", error));
 </script>`;
 
 function renderDataPage(design, known, generatedAt) {
@@ -330,8 +354,8 @@ function renderDataPage(design, known, generatedAt) {
   const er = `<section id="er" class="panel">
 <h2>ER図</h2>
 <p class="legend">現状のテーブルだけを描く（予定のテーブルは描かない）。箱の中は「論理名（物理名）｜型｜キー」。線は参照される側から参照する側へ引き、参照される側の端は「|（ちょうど1つ）」か、参照する列が空を許すときは「○|（0か1）」、参照する側の端は「○と三つ又（0以上）」。線の文字は外部キーの列名。</p>
-<p class="legend" id="er-fallback-note">図が出ないときは、Graphviz（Viz.js）を CDN から読めていない。下は図の元の文字（DOT）。</p>
-<pre id="er-source" class="dot">${escapeHtml(toDot(design.tables))}</pre>
+<p class="legend graphviz-fallback-note">図が出ないときは、Graphviz（Viz.js）を CDN から読めていない。下は図の元の文字（DOT）。</p>
+<pre id="er-source" class="dot graphviz">${escapeHtml(toDot(design.tables))}</pre>
 ${renderTableSummary(design.tables)}
 </section><!-- /panel -->`;
   return page({
@@ -397,6 +421,7 @@ function crumbs(self) {
     ["apis.html", "API一覧"],
     ["screens.html", "画面一覧"],
     ["interfaces.html", "IF一覧"],
+    ["architecture.html", "方式設計"],
   ];
   return [BACK, ...pages.filter(([file]) => file !== self).map(([file, name]) => `<a href="${file}">${name}</a>`)].join(" ／ ");
 }
@@ -518,7 +543,30 @@ ${other}
   });
 }
 
-/** @returns {Record<"index.html" | "glossary.html" | "data.html" | "apis.html" | "screens.html" | "interfaces.html", string>} */
+function renderArchitecturePage(design, generatedAt) {
+  const toc = ARCHITECTURE_SECTIONS.map((s) => `<li><a href="#${s.id}">${escapeHtml(s.label)}</a></li>`).join("\n");
+  return page({
+    title: "方式設計",
+    generatedAt,
+    source: "docs/design/pages/architecture.html",
+    crumbs: crumbs("architecture.html"),
+    body: `<p class="legend">「予定」と書いたものは第2段で変わること。「要確認: 」で始まる文は、コードや文書から読み取れず、確かめていないこと。</p>
+<p class="legend graphviz-fallback-note">図が出ないときは、Graphviz（Viz.js）を CDN から読めていない。構成図は元の文字（DOT）のまま出る。</p>
+<p class="legend mermaid-fallback-note">図が出ないときは、Mermaid を CDN から読めていない。シーケンス図は元の文字のまま出る。</p>
+<nav class="toc" aria-label="目次">
+<h2>目次</h2>
+<ol>
+${toc}
+</ol>
+</nav>
+<div class="architecture">
+${design.architecture ?? ""}
+</div>`,
+    scripts: `${VIZ_SCRIPT}\n${MERMAID_SCRIPT}`,
+  });
+}
+
+/** @returns {Record<"index.html" | "glossary.html" | "data.html" | "apis.html" | "screens.html" | "interfaces.html" | "architecture.html", string>} */
 export function renderPages(design, { generatedAt }) {
   const known = new Set(design.tables.map((t) => t.name));
   return {
@@ -528,5 +576,6 @@ export function renderPages(design, { generatedAt }) {
     "apis.html": renderApisPage(design, generatedAt),
     "screens.html": renderScreensPage(design, generatedAt),
     "interfaces.html": renderInterfacesPage(design, generatedAt),
+    "architecture.html": renderArchitecturePage(design, generatedAt),
   };
 }

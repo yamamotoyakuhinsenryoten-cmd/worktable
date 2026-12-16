@@ -1,6 +1,6 @@
 # Worktable 設計書
 
-Worktable 全体の構造（用語、テーブル、API、画面、外とのつながり）を YAML で持ち、設計書ごとの HTML にして見る。
+Worktable 全体の構造（用語、テーブル、API、画面、外とのつながり）を YAML で、作り（方式設計）を HTML の文章で持ち、設計書ごとの HTML にして見る。
 
 ## フォルダ
 
@@ -11,10 +11,9 @@ Worktable 全体の構造（用語、テーブル、API、画面、外とのつ�
 | `data/apis.yaml` | API一覧 |
 | `data/screens.yaml` | 画面一覧 |
 | `data/interfaces.yaml` | IF一覧（外とのつながり）と、外部サービスの鍵ではない環境変数 |
+| `pages/architecture.html` | 方式設計（HTML の文章。ページの中身だけを書いた断片） |
 | `source/` | 本番 DB の構造（列、制約、インデックスの JSON 3つ）と、取り直すための SQL。DB 構造の正 |
-| `dist/` | 生成した HTML（6つ）。コミットしない |
-
-方式設計は3回目で足す。
+| `dist/` | 生成した HTML（7つ）。コミットしない |
 
 ## コマンド
 
@@ -22,7 +21,7 @@ Worktable 全体の構造（用語、テーブル、API、画面、外とのつ�
 npm run design:check
 ```
 
-YAML の形と、次のずれを確かめる。ずれがあれば一覧が出て、終了コード1になる（`npm test` でも同じことを確かめる）。
+YAML の形と方式設計の断片の形、次のずれを確かめる。ずれがあれば一覧が出て、終了コード1になる（`npm test` でも同じことを確かめる）。
 
 - テーブル定義と `source/` の DB 構造
 - API一覧と、コードの API（`app/api/**/route.ts` のパスと、`export` した GET・POST・PUT・PATCH・DELETE）
@@ -32,7 +31,7 @@ YAML の形と、次のずれを確かめる。ずれがあれば一覧が出て
 npm run design:build
 ```
 
-`dist/` に6つの HTML を作る。Chrome で `dist/index.html`（入口）を開いて見る。
+`dist/` に7つの HTML を作る。Chrome で `dist/index.html`（入口）を開いて見る。
 
 - `index.html`: 入口。各設計書へのリンク
 - `glossary.html`: 用語一覧。「テーブル」の欄からデータ設計のそのテーブルのタブに飛べる
@@ -40,10 +39,13 @@ npm run design:build
 - `apis.html`: API一覧。呼ぶ画面、読み書きするデータ（テーブルか IF）、外部へリンクする
 - `screens.html`: 画面一覧。画面ごとに、その画面が呼ぶ API へリンクする
 - `interfaces.html`: IF一覧。つながりごとに、それを使う API へリンクする。最後に、外部サービスの鍵ではない環境変数の表
+- `architecture.html`: 方式設計。上に目次があり、構成図（Graphviz）とシーケンス図2本（Mermaid）が入る。テーブル、IF、画面、API にはそれぞれのページへリンクする
 
 廃止予定のものは「廃止予定」の印と理由つきで出る。
 
-ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中は「論理名（物理名）｜型｜キー」。読み込めないときは、ER図の場所に元の文字（DOT）が出る。スクリプトが動かないときは、タブをやめて全部を縦に並べて出す（表はそのまま読める）。
+シーケンス図はネットから Mermaid を読み込んで描く。Graphviz と Mermaid は別々に読むので、片方が読めなくても、もう片方の図と文章は出る。
+
+ER図と構成図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中は「論理名（物理名）｜型｜キー」。読み込めないときは、ER図の場所に元の文字（DOT）が出る。スクリプトが動かないときは、タブをやめて全部を縦に並べて出す（表はそのまま読める）。
 
 ## YAML の書き方の決まり
 
@@ -140,6 +142,39 @@ ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中
 - `other_env`: 外部サービスの鍵ではない環境変数（DB の接続先、暗号化の鍵など）。`name` と `purpose`（用途）が必須。
 - 同じ環境変数を2つのつながりに書いてもよい（複数の外部で同じ鍵を使うことがあるため）。
 
+## 方式設計（pages/architecture.html）の書き方
+
+ページの中身だけを書く。`<html>`、`<head>`、ページの見出し、上のリンク、目次は `design:build` が付ける。`design:check` が次の決まりを確かめる。
+
+- 決まった節: トップに `<section id="...">` を次の順で8つ置き、各節は `<h2>` で始める。節の外には何も書かない（HTML のコメントはよい）。節の中に `<section>` は置かない（小見出しは `<h3>`）。
+
+  | id | 節 |
+  |---|---|
+  | `system` | 構成図 |
+  | `environments` | 本番とローカルの違い |
+  | `data-stores` | データの置き場所 |
+  | `upload` | 画像・動画のアップロード |
+  | `registration` | サイトへの登録 |
+  | `auth` | 認証 |
+  | `failures` | 失敗と後片付け |
+  | `open-issues` | 未決事項 |
+
+- 図の置き方: `system` に `<pre class="graphviz">`（DOT）を1つ以上。`upload` と `registration` に `<pre class="mermaid">`（シーケンス図）をちょうど1つずつ。ほかの節には図を置かない。図の元の文字の `<`、`>`、`&` は `&lt;`、`&gt;`、`&amp;` と書く（Mermaid の矢印 `->>` はそのままでよい）。
+- 使えないもの: `<script>`、`<style>`、`<link>`、`<iframe>`、`onclick=` のようなイベント属性、`javascript:` の URL。
+- リンクの決まり: 設計書の7ページへのリンクだけを置ける。外のサイトへのリンクは置かない。`#` の行き先は実在しなければならない。
+
+  | 書き方 | 行き先 |
+  |---|---|
+  | `data.html#テーブル名`、`data.html#er` | テーブル定義のタブ、ER図 |
+  | `interfaces.html#IF の id` | IF一覧 |
+  | `screens.html#画面の id` | 画面一覧 |
+  | `apis.html#メソッド-パス` | API一覧。パスの `/`、`[`、`]` を `-` にする（例 `PATCH /api/sessions/[id]` → `apis.html#PATCH--api-sessions--id-`） |
+  | `glossary.html#言葉` | 用語一覧。空白は `_` にする |
+  | `#id` | このページの中の `id` |
+
+- 未決事項: `open-issues` の中に `<ol>` を1つ置き、各 `<li>` に `id="open-NN"`（2桁の数字）を付ける。番号は重ねない。要件定義や会話からは `open-03` のように番号で指す。解決したものは消さずに、解決したことを書き足す（番号を詰めない）。
+- 言葉は用語一覧にそろえる。今の作り（本番に入っている第1段まで）を書き、第2段で変わることは「予定」と書く。確かめていないことは「要確認: 」で始まる文にする。
+
 ## DB 構造の取り直し
 
 1. `source/schema-queries.sql` の3本を Neon の SQL Editor で実行する（構造だけで、データは読まない）。
@@ -153,3 +188,7 @@ migration と一緒に、`data/tables.yaml` と `source/` の JSON を直す（J
 ## 改修で API や環境変数を足したり消したりしたら
 
 `data/apis.yaml`（API）や `data/interfaces.yaml`（環境変数）も一緒に直す。直さないと `npm run design:check` と `npm test` が落ち、何が足りないかが出る。画面を足したり消したりしたら、`data/screens.yaml` も直す（こちらは自動では確かめない）。
+
+## 改修で作りを変えたら
+
+構成、環境、アップロードや登録の流れ、認証、失敗のときの動きが変わる改修では、`pages/architecture.html` も一緒に直す。テーブルや IF の id を変えたり消したりしたときは、方式設計に残ったリンクを `npm run design:check` が見つける。
