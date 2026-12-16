@@ -469,7 +469,8 @@ function renderScreensPage(design, generatedAt) {
   const rows = (design.screens ?? [])
     .map((screen) => {
       const used = apis.filter((api) => list(api.callers).includes(screen.id));
-      const from = screen.opens_from ? `<br><small>${link.screenLink(screen.opens_from, "") ?? escapeHtml(screen.opens_from)} から開く</small>` : "";
+      const openers = list(screen.opens_from).map((id) => link.screenLink(id, "") ?? escapeHtml(id));
+      const from = openers.length > 0 ? `<br><small>${openers.join("、")} から開く</small>` : "";
       return `<tr id="${escapeHtml(screen.id)}"${rowClass(screen)}>
 <th scope="row">${escapeHtml(screen.label)}${from}</th>
 <td>${prose(screen.description)}${notesHtml(screen)}</td>

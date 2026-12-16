@@ -198,13 +198,22 @@ function validateScreens(screens, errors) {
     const path = `screens[${i}]`;
     if (!checkObject(errors, file, path, screen, SCREEN_KEYS)) return;
     requireKeys(errors, file, path, screen, ["id", "label", "description", "mobile", "desktop"]);
-    for (const key of ["id", "label", "description", "mobile", "desktop", "opens_from"]) checkText(errors, file, path, screen, key);
+    for (const key of ["id", "label", "description", "mobile", "desktop"]) checkText(errors, file, path, screen, key);
+    if ("opens_from" in screen) {
+      const from = screen.opens_from;
+      if (!Array.isArray(from) || from.length === 0 || !from.every(isText)) {
+        errors.push(`${file}: ${path}: opens_from は画面の id の配列にしてください（1つでも [main] のように書く）`);
+      } else if (new Set(from).size !== from.length) {
+        errors.push(`${file}: ${path}: opens_from に同じ画面が2回あります`);
+      }
+    }
     checkStatus(errors, file, path, screen, false);
     checkIdList(errors, file, path, screen, ids, seen, "画面");
   });
   screens.forEach((screen, i) => {
-    if (isObject(screen) && isText(screen.opens_from) && !ids.has(screen.opens_from)) {
-      errors.push(`${file}: screens[${i}]: opens_from の画面 ${screen.opens_from} がありません`);
+    if (!isObject(screen) || !Array.isArray(screen.opens_from)) return;
+    for (const id of screen.opens_from) {
+      if (isText(id) && !ids.has(id)) errors.push(`${file}: screens[${i}]: opens_from の画面 ${id} がありません`);
     }
   });
   return ids;

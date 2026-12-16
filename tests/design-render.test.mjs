@@ -69,7 +69,7 @@ function design() {
     ],
     screens: [
       { id: "main", label: "メイン画面", description: "セッションを選んで書く", mobile: "書く、話す", desktop: "書く、話す、ログを生成" },
-      { id: "log-draft", label: "下書き", description: "ログを直す", mobile: "使えない", desktop: "直して登録する", opens_from: "main" },
+      { id: "log-draft", label: "下書き", description: "ログを直す", mobile: "使えない", desktop: "直して登録する", opens_from: ["main"] },
       { id: "todos", label: "TODO", description: "x", mobile: "一覧", desktop: "一覧", status: "deprecated", deprecated_reason: "TODO 機能は削除する予定" },
     ],
     interfaces: [
@@ -461,4 +461,14 @@ test("er page keeps working", () => {
   assert.match(noScript(data), /<pre id="er-source" class="[^"]*\bgraphviz\b[^"]*">digraph /);
   assert.match(noScript(data), /graphviz-fallback-note[^>]*>図が出ないときは/);
   assert.ok(!scriptsOf(data).some((s) => s.body.includes(MERMAID)), "データ設計は Mermaid を読まない");
+});
+
+test("screen page links every opener", () => {
+  const d = design();
+  d.screens.push({ id: "viewer", label: "拡大表示", description: "x", mobile: "x", desktop: "x", opens_from: ["main", "log-draft"] });
+  const html = renderPages(d, { generatedAt: "2026-12-17 10:00" })["screens.html"];
+  const start = html.indexOf('<tr id="viewer"');
+  assert.ok(start >= 0, "拡大表示の行がない");
+  const row = html.slice(start, html.indexOf("</tr>", start));
+  assert.match(row, /<a href="#main">[^<]*<\/a>、<a href="#log-draft">[^<]*<\/a> から開く/, row);
 });
