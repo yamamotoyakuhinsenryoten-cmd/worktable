@@ -60,7 +60,7 @@ function design() {
         indexes: [],
         notes: ["気づいたこと"],
       },
-      { name: "drafts", label: "下書き", status: "planned", description: "仮の名前。列は第2段の要件定義の後で決める" },
+      { name: "drafts", label: "下書き", status: "planned", description: "仮の名前。列は第2段の要件定義の後で決める", planned_for: "worktable-media-publish" },
     ],
     glossary: [
       { term: "作業", meaning: "ひとまとまり", ui: ["作業"], code: ["sessions", "session"], table: "sessions" },
@@ -214,7 +214,7 @@ test("data page has an er tab and one tab per table", () => {
   );
   assert.equal(tabs[0][1], "ER図");
   assert.equal(tabs[1][1], "作業（sessions）");
-  assert.match(nav[1], /href="#drafts"[^>]*>下書き（drafts）\s*<span class="planned">予定<\/span>/);
+  assert.match(nav[1], /href="#drafts"[^>]*>下書き（drafts）\s*<span class="planned">予定（worktable-media-publish）<\/span>/);
 });
 
 test("table tabs have ids matching table names", () => {
@@ -479,4 +479,63 @@ test("links inside panels switch tabs and scroll to the tabs", () => {
   assert.ok(script, "タブのスクリプトがない");
   assert.match(script.body, /querySelectorAll\("a\[href\^='#'\]"\)/, "タブ以外の # のリンクも受け止める");
   assert.match(script.body, /scrollIntoView\(/, "切り替えたらタブの並びまで戻す");
+});
+
+// ---- 予定と変更予定（2026-12-17） ----
+
+function plannedDesign() {
+  const d = design();
+  const slug = "worktable-x";
+  const sessions = d.tables.find((t) => t.name === "sessions");
+  sessions.columns.push({ name: "memo", label: "メモ", type: "text", nullable: true, default: null, description: "x", status: "planned", planned_for: slug });
+  sessions.columns[0].planned_change = "番号の型を変える";
+  sessions.columns[0].planned_for = slug;
+  d.apis.push({ path: "/api/drafts", method: "POST", label: "下書きを保存", description: "x", callers: ["log-draft"], environment: "local", status: "planned", planned_for: slug });
+  d.screens[0].planned_change = "登録履歴を出す";
+  d.screens[0].planned_for = slug;
+  d.interfaces[0].planned_env = ["OPENAI_ORG"];
+  d.interfaces[0].planned_for = slug;
+  d.otherEnv.push({ name: "NEW_FLAG", purpose: "x", status: "planned", planned_for: slug });
+  return d;
+}
+const plannedPages = () => renderPages(plannedDesign(), { generatedAt: "2026-12-17 10:00" });
+
+test("planned items are marked with their slug", () => {
+  const p = plannedPages();
+  const sessions = panel(p["data.html"], "sessions");
+  const memo = sessions.slice(sessions.indexOf("（<code>memo</code>）") - 200, sessions.indexOf("</tr>", sessions.indexOf("（<code>memo</code>）")));
+  assert.match(memo, /予定（worktable-x）/);
+  assert.match(sessions, /変更予定（worktable-x）[\s\S]*番号の型を変える/);
+  assert.match(row(p["apis.html"], "POST--api-drafts"), /予定（worktable-x）/);
+  assert.match(row(p["apis.html"], "POST--api-drafts"), /class="is-planned"/);
+  assert.match(row(p["screens.html"], "main"), /変更予定（worktable-x）[\s\S]*登録履歴を出す/);
+  assert.match(row(p["interfaces.html"], "openai"), /OPENAI_ORG[\s\S]*予定（worktable-x）/);
+  const other = p["interfaces.html"].slice(p["interfaces.html"].indexOf('class="other-env"'));
+  assert.match(other, /NEW_FLAG[\s\S]*予定（worktable-x）/);
+  assert.match(panel(p["data.html"], "drafts"), /予定（worktable-media-publish）/);
+});
+
+test("index counts planned items per slug", () => {
+  const index = plannedPages()["index.html"];
+  const section = /<section id="planned">([\s\S]*?)<\/section>/.exec(index);
+  assert.ok(section, "予定の節がない");
+  const rowOf = (slug) => [...section[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => m[1]).find((r) => r.includes(slug)) ?? "";
+  assert.match(rowOf("worktable-x"), /<td>4<\/td>\s*<td>2<\/td>/, rowOf("worktable-x"));
+  assert.match(rowOf("worktable-media-publish"), /<td>1<\/td>\s*<td>0<\/td>/, rowOf("worktable-media-publish"));
+  const none = pages()["index.html"];
+  assert.match(/<section id="planned">([\s\S]*?)<\/section>/.exec(none)[1], /worktable-media-publish/);
+});
+
+test("architecture page shows planned marks", () => {
+  const d = design();
+  d.architecture = ARCH.replace("<p><a href=\"data.html#sessions\">セッション</a></p>", '<p>今は X。<ins class="planned" data-planned-for="worktable-x">Y にする。</ins></p>');
+  const html = renderPages(d, { generatedAt: "2026-12-17 10:00" })["architecture.html"];
+  assert.match(html, /ins\.planned::before[^}]*attr\(data-planned-for\)/);
+  assert.match(html, /<ins class="planned" data-planned-for="worktable-x">/);
+});
+
+test("planned columns are not drawn in er", () => {
+  const dot = toDot(plannedDesign().tables);
+  assert.ok(!dot.includes("（memo）"), "予定の列は ER図に描かない");
+  assert.ok(dot.includes("（id）"));
 });

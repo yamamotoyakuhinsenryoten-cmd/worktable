@@ -157,6 +157,30 @@ function checkOpenIssues(sections, errors) {
   });
 }
 
+/**
+ * 予定の印: <ins class="planned" data-planned-for="slug">（行や段落の中）か <div class="planned" data-planned-for="slug">（まとまり）。
+ * ほかのタグに planned の class や data-planned-for を付けたり、<ins> を別の使い方にしたりしたらエラー。
+ */
+function checkPlannedMarks(html, errors) {
+  for (const m of html.matchAll(/<([a-z][a-z0-9]*)\b[^>]*>/gi)) {
+    const tag = m[0];
+    const name = m[1].toLowerCase();
+    const cls = classes(tag);
+    const slug = attr(tag, "data-planned-for");
+    const marked = cls.includes("planned") || slug !== null || name === "ins";
+    if (!marked) continue;
+    const short = tag.slice(0, 60);
+    if (name !== "ins" && name !== "div") {
+      errors.push(`${FILE}: 予定の印: 予定は <ins class="planned"> か <div class="planned"> で囲んでください（${short}）`);
+      continue;
+    }
+    if (name === "div" && !cls.includes("planned") && slug === null) continue;
+    if (cls.length !== 1 || cls[0] !== "planned") errors.push(`${FILE}: 予定の印: class は planned だけにしてください（${short}）`);
+    if (slug === null) errors.push(`${FILE}: 予定の印: data-planned-for（要件定義書の slug）がありません（${short}）`);
+    else if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) errors.push(`${FILE}: 予定の印: data-planned-for は要件定義書の slug にしてください（今: ${slug}）`);
+  }
+}
+
 /** @returns {void} エラーは errors に足す */
 export function validateArchitecture(fragment, design, errors) {
   const html = stripComments(String(fragment));
@@ -166,4 +190,5 @@ export function validateArchitecture(fragment, design, errors) {
   checkForbidden(html, errors);
   checkLinks(html, design, errors);
   checkOpenIssues(sections, errors);
+  checkPlannedMarks(html, errors);
 }

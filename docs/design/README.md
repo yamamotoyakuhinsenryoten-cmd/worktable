@@ -66,14 +66,15 @@ ER図と構成図はネットから Viz.js（Graphviz）を読み込んで描く
 | `status` | `current`（本番に入っている）か `planned`（予定） |
 | `description` | 目的 |
 | `created_by` | 作った migration のファイル（current のとき必須） |
-| `columns` | 列の配列（current のとき必須。planned では書かない） |
+| `columns` | 列の配列（current のとき必須。planned では、決まっていれば書く） |
 | `constraints` | 制約の配列。`NOT NULL` は書かない（列の `nullable` で表す） |
 | `indexes` | インデックスの配列 |
 | `notes` | 気づいたこと（文字列の配列） |
 
 - 列: `name`、`label`（論理名。短い日本語の名詞で、用語一覧の言葉を使う。例: `session_id` → セッションの番号）、`type`、`nullable`（true / false）、`default`（文字列か null）、`description` が必須。`values`（取れる値の配列）は任意。
 - 制約とインデックス: `name`、`definition`（DB の定義そのまま）が必須。`description` は任意。
-- `planned` は `name`、`label`、`status`、`description` だけ。列は要件定義の後で決める。
+- `planned` のテーブルは `name`、`label`、`status`、`description`、`planned_for` が必須。列、制約、インデックスは、決まっていれば書く。
+- 列、制約、インデックスにも `status: planned` と `planned_change`、`planned_for` を書ける（今あるテーブルに列を足す改修のため）。書き方は「予定と変更予定の書き方」。
 
 ### glossary.yaml
 
@@ -103,7 +104,7 @@ ER図と構成図はネットから Viz.js（Graphviz）を読み込んで描く
 | `environment` | `both`（本番とローカル）か `local`（ローカルだけ）（必須） |
 | `reads`、`writes` | 読む・書くデータ。テーブル名か、IF の `id`（R2、サイトの記事ファイルなど）の配列 |
 | `interfaces` | 呼び出す外部（`direction: outbound` の IF の `id`）の配列 |
-| `status` | `current` か `deprecated`（必須） |
+| `status` | `current`、`deprecated`、`planned` のどれか（必須） |
 | `deprecated_reason` | なくす理由（`deprecated` のとき必須） |
 | `notes` | 気づいたこと（文字列の配列） |
 
@@ -141,6 +142,22 @@ ER図と構成図はネットから Viz.js（Graphviz）を読み込んで描く
 
 - `other_env`: 外部サービスの鍵ではない環境変数（DB の接続先、暗号化の鍵など）。`name` と `purpose`（用途）が必須。
 - 同じ環境変数を2つのつながりに書いてもよい（複数の外部で同じ鍵を使うことがあるため）。
+
+## 予定と変更予定の書き方
+
+改修は「要件定義 → 設計書を予定の印つきで直す → 本人が確認 → 実装 → 予定の印を外す → レビュー → 本人がマージ」の順で進める。設計書の予定は、次のように書く。
+
+| 書き方 | 意味 | 書けるもの |
+|---|---|---|
+| `status: planned` | まだ作っていないもの | テーブル、列、制約、インデックス、API、画面、IF、`other_env` の環境変数 |
+| `planned_change: "何がどう変わるか"` | 今あるものが変わる予定（`status` は今のまま） | 上と同じ（予定のものには書けない） |
+| `planned_env: [名前, …]` | IF がまだ使っていない環境変数（`env` は今使っているものだけ） | IF |
+| `planned_for: slug` | どの改修の予定か。要件定義書（`docs/requirements/slug.md`）の名前 | 上の3つを書いたものに必須。それ以外には書けない |
+
+- ページでは「予定（slug）」「変更予定（slug）」の印が出る。入口のページに、slug ごとの残りの数が出る。
+- DB やコードとの突き合わせでは、予定のものは比べない。ただし、予定のものがもう DB やコードにあると「予定のままになっている」として落ちる（印の外し忘れ）。
+- 実装が済んだら、`status: planned` を `current` にし（API は `current`、列などは `status` を消してもよい）、`planned_change` は中身に反映して消し、`planned_for` を消す。最後に `npm run design:check -- --done slug` を流し、その slug の予定が残っていないことを確かめる。
+- 方式設計では、予定の文や図を `<ins class="planned" data-planned-for="slug">…</ins>`（行や段落の中）か `<div class="planned" data-planned-for="slug">…</div>`（まとまり）で囲む。`class` は `planned` だけにし、ほかのタグに `planned` や `data-planned-for` を付けない。
 
 ## 方式設計（pages/architecture.html）の書き方
 

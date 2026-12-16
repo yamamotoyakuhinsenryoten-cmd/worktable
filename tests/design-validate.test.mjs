@@ -41,7 +41,7 @@ function design() {
           { name: "messages_session_id_fkey", definition: "FOREIGN KEY (session_id) REFERENCES sessions(id)", description: "x" },
         ],
       },
-      { name: "drafts", label: "下書き", status: "planned", description: "仮の名前" },
+      { name: "drafts", label: "下書き", status: "planned", description: "仮の名前", planned_for: "worktable-media-publish" },
     ],
     glossary: [
       { term: "作業", meaning: "ひとまとまり", ui: ["作業"], code: "sessions", table: "sessions" },
@@ -102,11 +102,10 @@ test("rejects wrong value kinds", () => {
   assert.ok(errors.some((e) => e.includes("terms[0]") && e.includes("ui")), errors.join("\n"));
 });
 
-test("rejects columns on planned tables", () => {
+test("accepts columns on planned tables", () => {
   const d = design();
-  d.tables[2].columns = [];
-  const errors = validateDesign(d);
-  assert.ok(errors.some((e) => e.includes("tables[2]") && e.includes("columns")), errors.join("\n"));
+  d.tables[2].columns = [{ name: "id", label: "番号", type: "bigint", nullable: false, default: null, description: "番号" }];
+  assert.deepEqual(validateDesign(d), []);
 });
 
 test("rejects a foreign key to an unknown table", () => {
@@ -399,5 +398,83 @@ test("rejects an unknown screen in opens_from", () => {
     const b = full();
     b.screens[1].opens_from = bad;
     assert.ok(validateDesign(b).some((e) => e.startsWith("screens.yaml: screens[1]") && e.includes("opens_from")), JSON.stringify(bad));
+  }
+});
+
+// ---- 予定と変更予定（2026-12-17） ----
+
+function withPlanned() {
+  const d = full();
+  const slug = "worktable-x";
+  d.tables[0].columns.push({ name: "memo", label: "メモ", type: "text", nullable: true, default: null, description: "x", status: "planned", planned_for: slug });
+  d.tables[0].columns[0].planned_change = "番号の型を変える";
+  d.tables[0].columns[0].planned_for = slug;
+  d.tables[0].constraints.push({ name: "sessions_memo_check", definition: "CHECK (memo <> '')", status: "planned", planned_for: slug });
+  d.tables[0].indexes = [{ name: "sessions_memo_idx", definition: "CREATE INDEX sessions_memo_idx ON public.sessions USING btree (memo)", status: "planned", planned_for: slug }];
+  d.tables[1].planned_change = "列を足す";
+  d.tables[1].planned_for = slug;
+  d.apis.push({ path: "/api/drafts", method: "POST", label: "下書きを保存", description: "x", callers: ["log-draft"], environment: "local", status: "planned", planned_for: slug });
+  d.apis[0].planned_change = "並びを変える";
+  d.apis[0].planned_for = slug;
+  d.screens.push({ id: "history", label: "登録履歴", description: "x", mobile: "x", desktop: "x", opens_from: ["main"], status: "planned", planned_for: slug });
+  d.interfaces.push({ id: "github-api", label: "GitHub", direction: "outbound", method: "HTTPS", exchanges: "x", auth: "x", down_impact: "x", status: "planned", planned_for: slug, planned_env: ["GITHUB_APP_KEY"] });
+  d.interfaces[0].planned_env = ["OPENAI_ORG"];
+  d.interfaces[0].planned_for = slug;
+  d.otherEnv.push({ name: "NEW_FLAG", purpose: "x", status: "planned", planned_for: slug });
+  return d;
+}
+
+test("accepts planned items with planned_for", () => {
+  assert.deepEqual(validateDesign(withPlanned()), []);
+});
+
+test("planned_for is required", () => {
+  const cases = [
+    (d) => delete d.apis[3].planned_for,
+    (d) => delete d.tables[0].columns[1].planned_for,
+    (d) => delete d.tables[0].columns[0].planned_for,
+    (d) => delete d.tables[2].planned_for,
+    (d) => delete d.screens[2].planned_for,
+    (d) => delete d.interfaces[0].planned_for,
+    (d) => delete d.otherEnv[2].planned_for,
+    (d) => delete d.tables[0].constraints[1].planned_for,
+  ];
+  cases.forEach((change, i) => {
+    const d = withPlanned();
+    change(d);
+    const errors = validateDesign(d);
+    assert.ok(errors.some((e) => e.includes("planned_for")), `case ${i}\n${errors.join("\n")}`);
+  });
+  const extra = full();
+  extra.apis[0].planned_for = "worktable-x";
+  assert.ok(validateDesign(extra).some((e) => e.includes("planned_for")), "予定でないものに planned_for は書けない");
+  const bad = withPlanned();
+  bad.apis[3].planned_for = "Worktable X";
+  assert.ok(validateDesign(bad).some((e) => e.includes("planned_for")), "slug の形");
+});
+
+test("rejects wrong planned values", () => {
+  const d = withPlanned();
+  d.tables[0].columns[1].status = "soon";
+  d.interfaces[1].planned_env = "X";
+  d.apis[3].planned_change = "予定のものは変わらない";
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.includes("columns[1]") && e.includes("status")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("interfaces[1]") && e.includes("planned_env")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("apis[3]") && e.includes("planned_change")), errors.join("\n"));
+});
+
+test("architecture accepts planned marks and rejects other uses", () => {
+  const ok = archErrors(fragment({ auth: '<p>今は X。<ins class="planned" data-planned-for="worktable-x">予定: Y にする。</ins></p>\n<div class="planned" data-planned-for="worktable-x"><p>まとまり</p></div>' }));
+  assert.deepEqual(ok, []);
+  for (const bad of [
+    "<p><ins>x</ins></p>",
+    '<p><ins class="planned">x</ins></p>',
+    '<p><span class="planned" data-planned-for="worktable-x">x</span></p>',
+    '<div class="planned other" data-planned-for="worktable-x">x</div>',
+    '<p data-planned-for="worktable-x">x</p>',
+    '<p><ins class="planned" data-planned-for="Bad Slug">x</ins></p>',
+  ]) {
+    assert.ok(archErrors(fragment({ auth: bad })).length > 0, bad);
   }
 });

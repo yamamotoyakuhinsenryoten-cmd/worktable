@@ -2,6 +2,7 @@
 // ER図と構成図は Viz.js（Graphviz、CDN）、シーケンス図は Mermaid（CDN）がブラウザで描く。
 // スクリプトが動かなくても、表と文章、図の元の文字はすべて読める。
 import { ARCHITECTURE_SECTIONS } from "./architecture.mjs";
+import { plannedCounts } from "./planned.mjs";
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 import { apiId, termId } from "./ids.mjs";
 
@@ -31,7 +32,18 @@ const list = (value) => (Array.isArray(value) ? value : value === undefined || v
 /** テーブルのタブへのリンク。prefix は別ページから飛ぶときの "data.html" */
 const tableLink = (name, known, prefix = "") =>
   known.has(name) ? `<a href="${prefix}#${escapeHtml(name)}">${escapeHtml(name)}</a>` : escapeHtml(name);
-const plannedMark = '<span class="planned">予定</span>';
+/** 予定の印。slug は要件定義書（docs/requirements/<slug>.md）の名前 */
+const plannedMark = (slug) => `<span class="planned">予定（${escapeHtml(slug)}）</span>`;
+/** 変更予定の印と、何がどう変わるか */
+const changeMark = (item) =>
+  item && typeof item.planned_change === "string"
+    ? `<span class="planned-change">変更予定（${escapeHtml(item.planned_for)}）</span> ${prose(item.planned_change)}`
+    : "";
+const isPlanned = (item) => item?.status === "planned";
+/** 名前の後ろに付ける予定の印（予定でなければ空） */
+const plannedAfter = (item) => (isPlanned(item) ? ` ${plannedMark(item.planned_for)}` : "");
+/** 説明の後ろに付ける変更予定（なければ空） */
+const changeAfter = (item) => (typeof item?.planned_change === "string" ? `<p class="change-note">${changeMark(item)}</p>` : "");
 const named = (label, name) => `${escapeHtml(label)}（${escapeHtml(name)}）`;
 
 // ---- 用語一覧 ----
@@ -68,8 +80,8 @@ function renderTableSummary(tables) {
   const rows = tables
     .map(
       (t) => `<tr><th scope="row"><a href="#${escapeHtml(t.name)}">${named(t.label, t.name)}</a></th><td>${
-        t.status === "planned" ? plannedMark : "現状"
-      }</td><td>${prose(t.description)}</td></tr>`,
+        t.status === "planned" ? plannedMark(t.planned_for) : "現状"
+      }</td><td>${prose(t.description)}${changeAfter(t)}</td></tr>`,
     )
     .join("\n");
   return `<table class="summary">
@@ -84,7 +96,7 @@ ${rows}
 function renderNamed(items, caption) {
   if (!items || items.length === 0) return "";
   const rows = items
-    .map((i) => `<tr><th scope="row">${code(i.name)}</th><td>${code(i.definition)}</td><td>${prose(i.description)}</td></tr>`)
+    .map((i) => `<tr${isPlanned(i) ? ' class="is-planned"' : ""}><th scope="row">${code(i.name)}${plannedAfter(i)}</th><td>${code(i.definition)}</td><td>${prose(i.description)}${changeAfter(i)}</td></tr>`)
     .join("\n");
   return `<table class="named">
 <caption>${caption}</caption>
@@ -97,9 +109,10 @@ ${rows}
 
 function renderTable(table, known, terms) {
   const head = `<h2>${escapeHtml(table.label)}（<code>${escapeHtml(table.name)}</code>）${
-    table.status === "planned" ? ` ${plannedMark}` : ""
+    table.status === "planned" ? ` ${plannedMark(table.planned_for)}` : ""
   }</h2>`;
   const facts = [`<dt>目的</dt><dd>${prose(table.description)}</dd>`];
+  if (typeof table.planned_change === "string") facts.push(`<dt>変更予定</dt><dd>${changeMark(table)}</dd>`);
   if (table.created_by) facts.push(`<dt>作ったところ</dt><dd>${prose(table.created_by)}</dd>`);
   const related = terms.filter((t) => t.table === table.name);
   if (related.length > 0) {
@@ -111,7 +124,7 @@ function renderTable(table, known, terms) {
   }
   const dl = `<dl>${facts.join("")}</dl>`;
   const open = `<section id="${escapeHtml(table.name)}" class="panel table-def${table.status === "planned" ? " planned-table" : ""}">`;
-  if (table.status === "planned") return `${open}\n${head}\n${dl}\n</section><!-- /panel -->`;
+  if (table.status === "planned" && !Array.isArray(table.columns)) return `${open}\n${head}\n${dl}\n</section><!-- /panel -->`;
 
   const keys = columnKeys(table);
   const refs = new Map();
@@ -130,14 +143,14 @@ function renderTable(table, known, terms) {
   };
   const rows = (table.columns ?? [])
     .map(
-      (c) => `<tr>
-<th scope="row">${escapeHtml(c.label)}（<code>${escapeHtml(c.name)}</code>）</th>
+      (c) => `<tr${isPlanned(c) ? ' class="is-planned"' : ""}>
+<th scope="row">${escapeHtml(c.label)}（<code>${escapeHtml(c.name)}</code>）${plannedAfter(c)}</th>
 <td><code>${escapeHtml(c.type)}</code></td>
 <td>${keyCell(c.name)}</td>
 <td>${c.nullable ? "許す" : "許さない"}</td>
 <td>${c.default === null || c.default === undefined ? "" : code(c.default)}</td>
 <td>${list(c.values).map(code).join(" ")}</td>
-<td>${prose(c.description)}</td>
+<td>${prose(c.description)}${changeAfter(c)}</td>
 </tr>`,
     )
     .join("\n");
@@ -184,8 +197,15 @@ dt { font-weight: bold; color: var(--muted); }
 dd { margin: 0; }
 ul { margin: 4px 0; padding-left: 1.4em; }
 .needs-check { background: var(--warn-bg); border-left: 4px solid var(--warn-line); padding: 0 6px; display: inline-block; }
-.planned { display: inline-block; color: #fff; background: var(--plan); border-radius: 4px; padding: 0 8px; font-size: 0.8rem; font-weight: bold; vertical-align: middle; }
+span.planned, span.planned-change { display: inline-block; color: #fff; background: var(--plan); border-radius: 4px; padding: 0 8px; font-size: 0.8rem; font-weight: bold; vertical-align: middle; }
+span.planned-change { background: #fff; color: var(--plan); border: 1px solid var(--plan); }
 .planned-table h2 { color: var(--plan); }
+tr.is-planned > * { background: #f3f0fb; }
+.change-note { margin: 4px 0 0; }
+ins.planned { text-decoration: none; background: #f3f0fb; border-bottom: 2px solid var(--plan); }
+div.planned { border-left: 4px solid var(--plan); background: #f3f0fb; padding: 4px 12px; margin: 8px 0; }
+ins.planned::before, div.planned::before { content: "予定（" attr(data-planned-for) "）"; color: #fff; background: var(--plan); border-radius: 4px; padding: 0 6px; margin-right: 4px; font-size: 0.8rem; font-weight: bold; }
+div.planned::before { display: inline-block; margin: 4px 0; }
 .legend { color: var(--muted); font-size: 0.9rem; }
 .pages > li { margin: 6px 0; }
 .table-def, .glossary-wrap { overflow-x: auto; }
@@ -220,7 +240,8 @@ td a[href^="apis.html#"] { white-space: nowrap; }
 .apis th code { white-space: nowrap; overflow-wrap: normal; }
 `;
 
-const LEGEND = `<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
+const PLANNED_LEGEND = `<span class="planned">予定（slug）</span> はまだ作っていないもの、<span class="planned-change">変更予定（slug）</span> は今あるものが変わる予定。slug は、その改修の要件定義書（docs/requirements/slug.md）。`;
+const LEGEND = `<p class="legend">${PLANNED_LEGEND}<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
 
 function page({ title, generatedAt, crumbs, body, scripts = "", source = "docs/design/data の YAML" }) {
   return `<!DOCTYPE html>
@@ -248,7 +269,24 @@ ${scripts}
 
 const BACK = '<a href="index.html">Worktable 設計書（入口）</a>';
 
-function renderIndex(generatedAt) {
+function renderPlannedSummary(design) {
+  const counts = plannedCounts(design);
+  const body = counts.length
+    ? `<table class="planned-summary">
+<thead><tr><th>要件定義書（slug）</th><th>予定</th><th>変更予定</th></tr></thead>
+<tbody>
+${counts.map((c) => `<tr><th scope="row"><code>${escapeHtml(c.slug)}</code></th><td>${c.planned}</td><td>${c.change}</td></tr>`).join("\n")}
+</tbody>
+</table>`
+    : "<p>予定と変更予定は残っていない。</p>";
+  return `<section id="planned">
+<h2>残っている予定</h2>
+<p class="legend">設計書に書いた「予定」と「変更予定」の数を、要件定義書ごとに出す。実装が済んだら印を外し、<code>npm run design:check -- --done slug</code> で残りがないことを確かめる。</p>
+${body}
+</section>`;
+}
+
+function renderIndex(design, generatedAt) {
   return page({
     title: SITE,
     generatedAt,
@@ -263,7 +301,8 @@ function renderIndex(generatedAt) {
 <li><a href="interfaces.html">IF一覧</a>: 外とのつながりごとに、向き、方式、認証と環境変数の名前、止まったら何ができなくなるか。</li>
 <li><a href="architecture.html">方式設計</a>: 構成図、本番とローカルの違い、データの置き場所、画像・動画のアップロードとサイトへの登録の流れ、認証、失敗と後片付け、未決事項。</li>
 </ul>
-</section>`,
+</section>
+${renderPlannedSummary(design)}`,
   });
 }
 
@@ -355,7 +394,7 @@ function renderDataPage(design, known, generatedAt) {
   const tabs = [
     `<a href="#er">ER図</a>`,
     ...design.tables.map(
-      (t) => `<a href="#${escapeHtml(t.name)}">${named(t.label, t.name)}${t.status === "planned" ? ` ${plannedMark}` : ""}</a>`,
+      (t) => `<a href="#${escapeHtml(t.name)}">${named(t.label, t.name)}${plannedAfter(t)}</a>`,
     ),
   ].join("\n");
   const er = `<section id="er" class="panel">
@@ -390,8 +429,9 @@ const sortApis = (apis) =>
   );
 const deprecatedMark = '<span class="deprecated">廃止予定</span>';
 const isDeprecated = (item) => item.status === "deprecated";
-const rowClass = (item) => (isDeprecated(item) ? ' class="is-deprecated"' : "");
-const statusCell = (item) => (isDeprecated(item) ? `${deprecatedMark}<br>${prose(item.deprecated_reason)}` : "現状");
+const rowClass = (item) => (isDeprecated(item) ? ' class="is-deprecated"' : isPlanned(item) ? ' class="is-planned"' : "");
+const statusCell = (item) =>
+  `${isDeprecated(item) ? `${deprecatedMark}<br>${prose(item.deprecated_reason)}` : isPlanned(item) ? plannedMark(item.planned_for) : "現状"}${changeAfter(item)}`;
 const notesHtml = (item) => {
   const notes = list(item.notes);
   return notes.length ? `<ul class="notes">${notes.map((n) => `<li>${prose(n)}</li>`).join("")}</ul>` : "";
@@ -400,7 +440,7 @@ const joinLinks = (items) => items.join("<br>");
 const apiLink = (api, prefix = "apis.html") =>
   `<a href="${prefix}#${escapeHtml(apiId(api))}">${escapeHtml(api.method)} ${escapeHtml(api.path)}</a>${
     isDeprecated(api) ? ` ${deprecatedMark}` : ""
-  }`;
+  }${plannedAfter(api)}`;
 
 /** 名前から、行き先へのリンクを作る道具をまとめる */
 function linker(design) {
@@ -433,7 +473,7 @@ function crumbs(self) {
   return [BACK, ...pages.filter(([file]) => file !== self).map(([file, name]) => `<a href="${file}">${name}</a>`)].join(" ／ ");
 }
 
-const DEPRECATED_LEGEND = `<p class="legend">${deprecatedMark} はなくす予定のもの（理由つき）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
+const DEPRECATED_LEGEND = `<p class="legend">${deprecatedMark} はなくす予定のもの（理由つき）。${PLANNED_LEGEND}<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
 
 function renderApisPage(design, generatedAt) {
   const link = linker(design);
@@ -517,7 +557,7 @@ function renderInterfacesPage(design, generatedAt) {
 <td>${prose(item.method)}</td>
 <td>${prose(item.exchanges)}${notesHtml(item)}</td>
 <td>${prose(item.auth)}</td>
-<td>${list(item.env).map(code).join("<br>")}</td>
+<td>${[...list(item.env).map(code), ...list(item.planned_env).map((n) => `${code(n)} ${plannedMark(item.planned_for)}`)].join("<br>")}</td>
 <td>${prose(item.down_impact)}</td>
 <td>${joinLinks(used.map((api) => apiLink(api)))}</td>
 <td>${statusCell(item)}</td>
@@ -525,7 +565,7 @@ function renderInterfacesPage(design, generatedAt) {
     })
     .join("\n");
   const other = (design.otherEnv ?? [])
-    .map((e) => `<tr><th scope="row">${code(e.name)}</th><td>${prose(e.purpose)}</td></tr>`)
+    .map((e) => `<tr${isPlanned(e) ? ' class="is-planned"' : ""}><th scope="row">${code(e.name)}${plannedAfter(e)}</th><td>${prose(e.purpose)}${changeAfter(e)}</td></tr>`)
     .join("\n");
   return page({
     title: "IF一覧",
@@ -578,7 +618,7 @@ ${design.architecture ?? ""}
 export function renderPages(design, { generatedAt }) {
   const known = new Set(design.tables.map((t) => t.name));
   return {
-    "index.html": renderIndex(generatedAt),
+    "index.html": renderIndex(design, generatedAt),
     "glossary.html": renderGlossaryPage(design, known, generatedAt),
     "data.html": renderDataPage(design, known, generatedAt),
     "apis.html": renderApisPage(design, generatedAt),

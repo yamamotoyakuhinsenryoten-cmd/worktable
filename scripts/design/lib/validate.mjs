@@ -1,9 +1,42 @@
 // tables.yaml と glossary.yaml の形を検証する。エラーは「<ファイル>: <場所>: <内容>」の形で返す。
 import { validateArchitecture } from "./architecture.mjs";
 
-const TABLE_KEYS = ["name", "label", "status", "description", "created_by", "columns", "constraints", "indexes", "notes"];
-const COLUMN_KEYS = ["name", "label", "type", "nullable", "default", "values", "description"];
-const NAMED_KEYS = ["name", "definition", "description"];
+const PLANNED_KEYS = ["planned_change", "planned_for"];
+const TABLE_KEYS = ["name", "label", "status", "description", "created_by", "columns", "constraints", "indexes", "notes", ...PLANNED_KEYS];
+const COLUMN_KEYS = ["name", "label", "type", "nullable", "default", "values", "description", "status", ...PLANNED_KEYS];
+const NAMED_KEYS = ["name", "definition", "description", "status", ...PLANNED_KEYS];
+const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/**
+ * 予定（status: planned）と変更予定（planned_change）の書き方を確かめる。
+ * 予定・変更予定・まだ使っていない環境変数（planned_env）があるものには、planned_for（要件定義書の slug）が要る。
+ */
+function checkPlanned(errors, file, path, item) {
+  const planned = item.status === "planned";
+  if ("planned_change" in item) {
+    checkText(errors, file, path, item, "planned_change");
+    if (planned) errors.push(`${file}: ${path}: 予定（status: planned）のものに planned_change は書けません`);
+  }
+  const env = item.planned_env;
+  if ("planned_env" in item && !isTextList(env)) errors.push(`${file}: ${path}: planned_env は文字列の配列にしてください`);
+  const needs = planned || "planned_change" in item || (Array.isArray(env) && env.length > 0);
+  if (needs && !("planned_for" in item)) {
+    errors.push(`${file}: ${path}: 予定か変更予定なので、planned_for（要件定義書の slug）を書いてください`);
+  } else if (!needs && "planned_for" in item) {
+    errors.push(`${file}: ${path}: planned_for は、予定か変更予定のものにだけ書けます`);
+  }
+  if ("planned_for" in item && !(typeof item.planned_for === "string" && SLUG_PATTERN.test(item.planned_for))) {
+    errors.push(`${file}: ${path}: planned_for は要件定義書の slug（英小文字・数字とハイフン）にしてください（今: ${item.planned_for}）`);
+  }
+}
+
+/** 列・制約・インデックス・other_env の status（current か planned、省略は current） */
+function checkPartStatus(errors, file, path, item) {
+  if ("status" in item && !["current", "planned"].includes(item.status)) {
+    errors.push(`${file}: ${path}: status は current か planned にしてください（今: ${item.status}）`);
+  }
+  checkPlanned(errors, file, path, item);
+}
 const TERM_KEYS = ["term", "meaning", "ui", "docs", "code", "table", "confusable"];
 const CONFUSABLE_KEYS = ["term", "difference"];
 
@@ -48,7 +81,8 @@ function checkNamedList(errors, file, path, list, kind) {
     const p = `${path}.${kind}[${i}]`;
     if (!checkObject(errors, file, p, item, NAMED_KEYS)) return;
     requireKeys(errors, file, p, item, ["name", "definition"]);
-    for (const key of NAMED_KEYS) checkText(errors, file, p, item, key);
+    for (const key of ["name", "definition", "description"]) checkText(errors, file, p, item, key);
+    checkPartStatus(errors, file, p, item);
     if (seen.has(item.name)) errors.push(`${file}: ${p}: ${kind} の名前 ${item.name} が重複しています`);
     seen.add(item.name);
   });
@@ -63,11 +97,9 @@ function validateTables(tables, errors) {
     if (!["current", "planned"].includes(table.status)) {
       errors.push(`${file}: ${path}: status は current か planned にしてください（今: ${table.status}）`);
     }
+    checkPlanned(errors, file, path, table);
     if (table.status === "planned") {
       requireKeys(errors, file, path, table, ["name", "label", "status", "description"]);
-      for (const key of ["columns", "constraints", "indexes"]) {
-        if (key in table) errors.push(`${file}: ${path}: planned のテーブルに ${key} は書けません`);
-      }
     } else {
       requireKeys(errors, file, path, table, ["name", "label", "status", "description", "created_by", "columns"]);
     }
@@ -79,7 +111,7 @@ function validateTables(tables, errors) {
       names.add(table.name);
     }
 
-    if (table.status !== "planned" && "columns" in table) {
+    if ("columns" in table) {
       if (!Array.isArray(table.columns)) {
         errors.push(`${file}: ${path}: columns は配列にしてください`);
       } else {
@@ -96,15 +128,14 @@ function validateTables(tables, errors) {
             errors.push(`${file}: ${p}: default は文字列か null にしてください`);
           }
           if ("values" in col && !isTextList(col.values)) errors.push(`${file}: ${p}: values は文字列の配列にしてください`);
+          checkPartStatus(errors, file, p, col);
           if (seen.has(col.name)) errors.push(`${file}: ${p}: 列名 ${col.name} が重複しています`);
           seen.add(col.name);
         });
       }
     }
-    if (table.status !== "planned") {
-      if ("constraints" in table) checkNamedList(errors, file, path, table.constraints, "constraints");
-      if ("indexes" in table) checkNamedList(errors, file, path, table.indexes, "indexes");
-    }
+    if ("constraints" in table) checkNamedList(errors, file, path, table.constraints, "constraints");
+    if ("indexes" in table) checkNamedList(errors, file, path, table.indexes, "indexes");
   });
 
   tables.forEach((table, ti) => {
@@ -160,19 +191,20 @@ function validateGlossary(terms, tableNames, errors) {
 
 // ---- 2回目: API一覧・画面一覧・IF一覧 ----
 
-const API_KEYS = ["path", "method", "label", "description", "callers", "environment", "reads", "writes", "interfaces", "status", "deprecated_reason", "notes"];
-const SCREEN_KEYS = ["id", "label", "description", "mobile", "desktop", "opens_from", "status", "deprecated_reason", "notes"];
-const INTERFACE_KEYS = ["id", "label", "direction", "method", "exchanges", "auth", "env", "down_impact", "status", "deprecated_reason", "notes"];
-const OTHER_ENV_KEYS = ["name", "purpose"];
+const API_KEYS = ["path", "method", "label", "description", "callers", "environment", "reads", "writes", "interfaces", "status", "deprecated_reason", "notes", ...PLANNED_KEYS];
+const SCREEN_KEYS = ["id", "label", "description", "mobile", "desktop", "opens_from", "status", "deprecated_reason", "notes", ...PLANNED_KEYS];
+const INTERFACE_KEYS = ["id", "label", "direction", "method", "exchanges", "auth", "env", "planned_env", "down_impact", "status", "deprecated_reason", "notes", ...PLANNED_KEYS];
+const OTHER_ENV_KEYS = ["name", "purpose", "status", ...PLANNED_KEYS];
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** status（current | deprecated、省略は current）と deprecated_reason、notes を確かめる */
+/** status（current | deprecated | planned、省略は current）と deprecated_reason、notes、予定の書き方を確かめる */
 function checkStatus(errors, file, path, item, required) {
   if (required) requireKeys(errors, file, path, item, ["status"]);
-  if ("status" in item && !["current", "deprecated"].includes(item.status)) {
-    errors.push(`${file}: ${path}: status は current か deprecated にしてください（今: ${item.status}）`);
+  if ("status" in item && !["current", "deprecated", "planned"].includes(item.status)) {
+    errors.push(`${file}: ${path}: status は current、deprecated、planned のどれかにしてください（今: ${item.status}）`);
   }
+  checkPlanned(errors, file, path, item);
   if (item.status === "deprecated") {
     requireKeys(errors, file, path, item, ["deprecated_reason"]);
   } else if ("deprecated_reason" in item) {
@@ -240,8 +272,9 @@ function validateInterfaces(interfaces, otherEnv, errors) {
   otherEnv.forEach((item, i) => {
     const path = `other_env[${i}]`;
     if (!checkObject(errors, file, path, item, OTHER_ENV_KEYS)) return;
-    requireKeys(errors, file, path, item, OTHER_ENV_KEYS);
-    for (const key of OTHER_ENV_KEYS) checkText(errors, file, path, item, key);
+    requireKeys(errors, file, path, item, ["name", "purpose"]);
+    for (const key of ["name", "purpose"]) checkText(errors, file, path, item, key);
+    checkPartStatus(errors, file, path, item);
     if (isText(item.name)) {
       if (names.has(item.name)) errors.push(`${file}: ${path}: other_env の名前 ${item.name} が重複しています`);
       names.add(item.name);

@@ -79,7 +79,14 @@ function cellWidth(text, scale = 1) {
  * @returns {string}
  */
 export function toDot(tables) {
-  const current = tables.filter((t) => t.status === "current");
+  // ER図は現状だけを描く。予定のテーブルに加えて、今あるテーブルの予定の列・制約も描かない
+  const current = tables
+    .filter((t) => t.status === "current")
+    .map((t) => ({
+      ...t,
+      columns: (t.columns ?? []).filter((c) => c.status !== "planned"),
+      constraints: (t.constraints ?? []).filter((c) => c.status !== "planned"),
+    }));
   const names = new Set(current.map((t) => t.name));
   const lines = [
     "digraph er {",
