@@ -67,6 +67,26 @@ function design() {
       { term: "投稿", meaning: "要確認: 意味", confusable: [{ term: "作業", difference: "まとまりか1回か" }] },
       { term: "AI の返答", meaning: "AI が返した投稿", table: "messages" },
     ],
+    screens: [
+      { id: "main", label: "メイン画面", description: "セッションを選んで書く", mobile: "書く、話す", desktop: "書く、話す、ログを生成" },
+      { id: "log-draft", label: "下書き", description: "ログを直す", mobile: "使えない", desktop: "直して登録する", opens_from: "main" },
+      { id: "todos", label: "TODO", description: "x", mobile: "一覧", desktop: "一覧", status: "deprecated", deprecated_reason: "TODO 機能は削除する予定" },
+    ],
+    interfaces: [
+      { id: "openai", label: "OpenAI", direction: "outbound", method: "HTTPS の API", exchanges: "テキスト", auth: "API キー", env: ["OPENAI_API_KEY"], down_impact: "話せない <b>&</b>" },
+      { id: "r2", label: "R2", direction: "outbound", method: "S3 互換", exchanges: "画像", auth: "鍵", env: ["R2_KEY"], down_impact: "x" },
+      { id: "vercel-cron", label: "Vercel の Cron", direction: "inbound", method: "HTTPS", exchanges: "x", auth: "CRON_SECRET", env: ["CRON_SECRET"], down_impact: "x" },
+      { id: "google-drive", label: "Google Drive", direction: "outbound", method: "API", exchanges: "x", auth: "x", down_impact: "x", status: "deprecated", deprecated_reason: "R-31 で使わなくなる" },
+    ],
+    otherEnv: [{ name: "DATABASE_URL", purpose: "DB の接続先 <x>" }],
+    apis: [
+      { path: "/api/sessions/[id]", method: "PATCH", label: "セッションを直す", description: "名前 <a> & slug", callers: ["main"], environment: "both", writes: ["sessions"], status: "current" },
+      { path: "/api/chat", method: "POST", label: "話す", description: "x", callers: ["main"], environment: "both", reads: ["messages"], writes: ["messages", "r2"], interfaces: ["openai"], status: "current" },
+      { path: "/api/sessions", method: "POST", label: "作る", description: "x", callers: ["main", "log-draft"], environment: "local", status: "current" },
+      { path: "/api/sessions", method: "GET", label: "一覧", description: "x", callers: ["main"], environment: "both", reads: ["sessions"], status: "current" },
+      { path: "/api/cron/cleanup", method: "GET", label: "片づけ", description: "x", callers: ["vercel-cron"], environment: "both", status: "current" },
+      { path: "/api/add-log-media", method: "POST", label: "Drive から足す", description: "x", callers: ["log-draft"], environment: "both", interfaces: ["google-drive"], status: "deprecated", deprecated_reason: "R-31 で使わなくなる" },
+    ],
   };
 }
 
@@ -144,7 +164,7 @@ function panel(html, id) {
 }
 
 test("renderPages makes the three files", () => {
-  assert.deepEqual(Object.keys(pages()).sort(), ["data.html", "glossary.html", "index.html"]);
+  assert.deepEqual(Object.keys(pages()).sort(), ["apis.html", "data.html", "glossary.html", "index.html", "interfaces.html", "screens.html"]);
   for (const html of Object.values(pages())) {
     assert.match(html, /^<!DOCTYPE html>/);
     assert.match(html, /2026-12-14 10:00/);
@@ -159,13 +179,15 @@ test("index links to every page", () => {
   const item = (name) => items.find((i) => i.includes(name)) ?? "";
   assert.match(item("用語一覧"), /<\/a>.*\S/, "用語一覧のひと言の説明がない");
   assert.match(item("データ設計"), /<\/a>.*\S/, "データ設計のひと言の説明がない");
-  for (const name of ["API一覧", "画面一覧", "IF一覧", "方式設計"]) {
-    assert.match(item(name), /未作成（2回目以降で作る）/, name);
+  for (const [name, file] of [["API一覧", "apis.html"], ["画面一覧", "screens.html"], ["IF一覧", "interfaces.html"]]) {
+    assert.match(item(name), new RegExp(`<a href="${file}">${name}</a>.*\\S`), name);
+    assert.doesNotMatch(item(name), /未作成/, name);
   }
+  assert.match(item("方式設計"), /未作成（3回目で作る）/);
 });
 
 test("every page links back to index", () => {
-  for (const name of ["glossary.html", "data.html"]) {
+  for (const name of ["glossary.html", "data.html", "apis.html", "screens.html", "interfaces.html"]) {
     assert.match(pages()[name], /<a href="index.html">/, name);
   }
 });
@@ -268,4 +290,96 @@ test("page titles do not repeat the site name", () => {
   const p = pages();
   assert.match(p["index.html"], /<title>Worktable 設計書<\/title>/);
   assert.match(p["data.html"], /<title>データ設計 - Worktable 設計書<\/title>/);
+});
+
+// ---- 2回目: API一覧・画面一覧・IF一覧 ----
+
+/** id の要素（tr）を1つ取り出す */
+function row(html, id) {
+  const start = html.indexOf(`<tr id="${id}"`);
+  if (start < 0) return null;
+  return html.slice(start, html.indexOf("</tr>", start));
+}
+
+test("index links to the three list pages", () => {
+  const index = pages()["index.html"];
+  for (const file of ["apis.html", "screens.html", "interfaces.html"]) assert.match(index, new RegExp(`href="${file}"`));
+  assert.equal((index.match(/未作成/g) ?? []).length, 1);
+});
+
+test("api page has the agreed columns", () => {
+  const apis = pages()["apis.html"];
+  const head = /<table class="apis">[\s\S]*?<thead>([\s\S]*?)<\/thead>/.exec(apis);
+  assert.ok(head, "API の表がない");
+  const titles = [...head[1].matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1]);
+  assert.deepEqual(titles, ["パス", "メソッド", "何をするか", "呼ぶ画面", "使える環境", "読むデータ", "書くデータ", "外部", "状態"]);
+  const ids = [...apis.matchAll(/<tr id="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(ids, [
+    "POST--api-add-log-media",
+    "POST--api-chat",
+    "GET--api-cron-cleanup",
+    "GET--api-sessions",
+    "POST--api-sessions",
+    "PATCH--api-sessions--id-",
+  ]);
+  assert.match(row(apis, "POST--api-sessions"), /ローカルだけ/);
+  assert.match(row(apis, "GET--api-sessions"), /本番とローカル/);
+});
+
+test("api page links screens, tables and interfaces", () => {
+  const chat = row(pages()["apis.html"], "POST--api-chat");
+  assert.match(chat, /<a href="screens.html#main">メイン画面<\/a>/);
+  assert.match(chat, /<a href="data.html#messages">投稿（messages）<\/a>/);
+  assert.match(chat, /<a href="interfaces.html#r2">R2<\/a>/);
+  assert.match(chat, /<a href="interfaces.html#openai">OpenAI<\/a>/);
+  assert.match(row(pages()["apis.html"], "GET--api-cron-cleanup"), /<a href="interfaces.html#vercel-cron">Vercel の Cron<\/a>/);
+});
+
+test("screen page lists the apis it uses", () => {
+  const screens = pages()["screens.html"];
+  const main = row(screens, "main");
+  assert.ok(main, "画面の行がない");
+  for (const id of ["POST--api-chat", "GET--api-sessions", "POST--api-sessions", "PATCH--api-sessions--id-"]) {
+    assert.match(main, new RegExp(`<a href="apis.html#${id.replace(/[[\]]/g, "\\$&")}">`), id);
+  }
+  assert.doesNotMatch(main, /add-log-media/);
+  const draft = row(screens, "log-draft");
+  assert.match(draft, /POST \/api\/add-log-media/);
+  assert.match(draft, /<a href="#main">メイン画面<\/a>/, "どこから開くかがない");
+  assert.match(draft, /使えない/);
+});
+
+test("interface page lists the apis that use it and other env", () => {
+  const html = pages()["interfaces.html"];
+  assert.match(row(html, "openai"), /<a href="apis.html#POST--api-chat">/);
+  assert.match(row(html, "r2"), /<a href="apis.html#POST--api-chat">/);
+  assert.match(row(html, "vercel-cron"), /<a href="apis.html#GET--api-cron-cleanup">/);
+  assert.match(row(html, "openai"), /OPENAI_API_KEY/);
+  const other = /<table class="other-env">([\s\S]*?)<\/table>/.exec(html);
+  assert.ok(other, "other_env の表がない");
+  assert.ok(html.indexOf('class="other-env"') > html.lastIndexOf('<tr id="'), "other_env の表がページの最後にない");
+  assert.match(other[1], /DATABASE_URL/);
+});
+
+test("deprecated items are marked with reason", () => {
+  const { "apis.html": apis, "screens.html": screens, "interfaces.html": ifs } = pages();
+  for (const [html, id, reason] of [
+    [apis, "POST--api-add-log-media", "R-31 で使わなくなる"],
+    [screens, "todos", "TODO 機能は削除する予定"],
+    [ifs, "google-drive", "R-31 で使わなくなる"],
+  ]) {
+    const r = row(html, id);
+    assert.match(r, /class="deprecated"[^>]*>廃止予定</, id);
+    assert.ok(r.includes(reason), id);
+    assert.match(r.slice(0, r.indexOf(">")), /class="[^"]*is-deprecated/, id);
+  }
+  assert.doesNotMatch(row(apis, "POST--api-chat"), /廃止予定/);
+});
+
+test("escapes html on list pages", () => {
+  const { "apis.html": apis, "interfaces.html": ifs } = pages();
+  assert.ok(apis.includes("名前 &lt;a&gt; &amp; slug"), "API の説明が escape されていない");
+  assert.ok(!apis.includes("名前 <a> & slug"));
+  assert.ok(ifs.includes("話せない &lt;b&gt;&amp;&lt;/b&gt;"));
+  assert.ok(ifs.includes("DB の接続先 &lt;x&gt;"));
 });

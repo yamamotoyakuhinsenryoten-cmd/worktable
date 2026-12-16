@@ -157,10 +157,134 @@ function validateGlossary(terms, tableNames, errors) {
   });
 }
 
+// ---- 2回目: API一覧・画面一覧・IF一覧 ----
+
+const API_KEYS = ["path", "method", "label", "description", "callers", "environment", "reads", "writes", "interfaces", "status", "deprecated_reason", "notes"];
+const SCREEN_KEYS = ["id", "label", "description", "mobile", "desktop", "opens_from", "status", "deprecated_reason", "notes"];
+const INTERFACE_KEYS = ["id", "label", "direction", "method", "exchanges", "auth", "env", "down_impact", "status", "deprecated_reason", "notes"];
+const OTHER_ENV_KEYS = ["name", "purpose"];
+const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+const ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** status（current | deprecated、省略は current）と deprecated_reason、notes を確かめる */
+function checkStatus(errors, file, path, item, required) {
+  if (required) requireKeys(errors, file, path, item, ["status"]);
+  if ("status" in item && !["current", "deprecated"].includes(item.status)) {
+    errors.push(`${file}: ${path}: status は current か deprecated にしてください（今: ${item.status}）`);
+  }
+  if (item.status === "deprecated") {
+    requireKeys(errors, file, path, item, ["deprecated_reason"]);
+  } else if ("deprecated_reason" in item) {
+    errors.push(`${file}: ${path}: deprecated_reason は status: deprecated のときだけ書けます`);
+  }
+  checkText(errors, file, path, item, "deprecated_reason");
+  if ("notes" in item && !isTextList(item.notes)) errors.push(`${file}: ${path}: notes は文字列の配列にしてください`);
+}
+
+function checkIdList(errors, file, path, item, ids, seen, kind) {
+  if (!isText(item.id)) return;
+  if (!ID_PATTERN.test(item.id)) errors.push(`${file}: ${path}: id は英小文字・数字とハイフンにしてください（今: ${item.id}）`);
+  if (seen.has(item.id)) errors.push(`${file}: ${path}: ${kind}の id ${item.id} が重複しています`);
+  seen.add(item.id);
+  ids.add(item.id);
+}
+
+function validateScreens(screens, errors) {
+  const file = "screens.yaml";
+  const ids = new Set();
+  const seen = new Set();
+  screens.forEach((screen, i) => {
+    const path = `screens[${i}]`;
+    if (!checkObject(errors, file, path, screen, SCREEN_KEYS)) return;
+    requireKeys(errors, file, path, screen, ["id", "label", "description", "mobile", "desktop"]);
+    for (const key of ["id", "label", "description", "mobile", "desktop", "opens_from"]) checkText(errors, file, path, screen, key);
+    checkStatus(errors, file, path, screen, false);
+    checkIdList(errors, file, path, screen, ids, seen, "画面");
+  });
+  screens.forEach((screen, i) => {
+    if (isObject(screen) && isText(screen.opens_from) && !ids.has(screen.opens_from)) {
+      errors.push(`${file}: screens[${i}]: opens_from の画面 ${screen.opens_from} がありません`);
+    }
+  });
+  return ids;
+}
+
+function validateInterfaces(interfaces, otherEnv, errors) {
+  const file = "interfaces.yaml";
+  const outbound = new Set();
+  const inbound = new Set();
+  const seen = new Set();
+  interfaces.forEach((item, i) => {
+    const path = `interfaces[${i}]`;
+    if (!checkObject(errors, file, path, item, INTERFACE_KEYS)) return;
+    requireKeys(errors, file, path, item, ["id", "label", "direction", "method", "exchanges", "auth", "down_impact"]);
+    for (const key of ["id", "label", "method", "exchanges", "auth", "down_impact"]) checkText(errors, file, path, item, key);
+    if ("direction" in item && !["outbound", "inbound"].includes(item.direction)) {
+      errors.push(`${file}: ${path}: direction は outbound か inbound にしてください（今: ${item.direction}）`);
+    }
+    if ("env" in item && !isTextList(item.env)) errors.push(`${file}: ${path}: env は文字列の配列にしてください`);
+    checkStatus(errors, file, path, item, false);
+    checkIdList(errors, file, path, item, item.direction === "inbound" ? inbound : outbound, seen, "つながり");
+  });
+  const names = new Set();
+  otherEnv.forEach((item, i) => {
+    const path = `other_env[${i}]`;
+    if (!checkObject(errors, file, path, item, OTHER_ENV_KEYS)) return;
+    requireKeys(errors, file, path, item, OTHER_ENV_KEYS);
+    for (const key of OTHER_ENV_KEYS) checkText(errors, file, path, item, key);
+    if (isText(item.name)) {
+      if (names.has(item.name)) errors.push(`${file}: ${path}: other_env の名前 ${item.name} が重複しています`);
+      names.add(item.name);
+    }
+  });
+  return { outbound, inbound };
+}
+
+function validateApis(apis, refs, errors) {
+  const file = "apis.yaml";
+  const seen = new Set();
+  apis.forEach((api, i) => {
+    const path = `apis[${i}]`;
+    if (!checkObject(errors, file, path, api, API_KEYS)) return;
+    requireKeys(errors, file, path, api, ["path", "method", "label", "description", "callers", "environment"]);
+    for (const key of ["path", "label", "description"]) checkText(errors, file, path, api, key);
+    checkStatus(errors, file, path, api, true);
+    if (isText(api.path) && !api.path.startsWith("/api/")) errors.push(`${file}: ${path}: path は /api/ で始めてください（今: ${api.path}）`);
+    if ("method" in api && !METHODS.includes(api.method)) {
+      errors.push(`${file}: ${path}: method は ${METHODS.join("、")} のどれかにしてください（今: ${api.method}）`);
+    }
+    if ("environment" in api && !["both", "local"].includes(api.environment)) {
+      errors.push(`${file}: ${path}: environment は both か local にしてください（今: ${api.environment}）`);
+    }
+    const checkRefs = (key, known, what) => {
+      if (!(key in api)) return;
+      if (!isTextList(api[key])) {
+        errors.push(`${file}: ${path}: ${key} は文字列の配列にしてください`);
+        return;
+      }
+      for (const name of api[key]) {
+        if (!known(name)) errors.push(`${file}: ${path}: ${key} の ${name} が${what}にありません`);
+      }
+    };
+    checkRefs("callers", (n) => refs.screens.has(n) || refs.inbound.has(n), "画面一覧にも、受け側のつながり（inbound）にも");
+    checkRefs("reads", (n) => refs.tables.has(n) || refs.outbound.has(n) || refs.inbound.has(n), "テーブル定義にも IF一覧にも");
+    checkRefs("writes", (n) => refs.tables.has(n) || refs.outbound.has(n) || refs.inbound.has(n), "テーブル定義にも IF一覧にも");
+    checkRefs("interfaces", (n) => refs.outbound.has(n), "外へのつながり（outbound）");
+    if (isText(api.path) && METHODS.includes(api.method)) {
+      const key = `${api.method} ${api.path}`;
+      if (seen.has(key)) errors.push(`${file}: ${path}: ${key} が重複しています`);
+      seen.add(key);
+    }
+  });
+}
+
 /** @returns {string[]} */
 export function validateDesign(design) {
   const errors = [];
   const tableNames = validateTables(design.tables, errors);
   validateGlossary(design.glossary, tableNames, errors);
+  const screens = validateScreens(design.screens ?? [], errors);
+  const { outbound, inbound } = validateInterfaces(design.interfaces ?? [], design.otherEnv ?? [], errors);
+  validateApis(design.apis ?? [], { tables: tableNames, screens, outbound, inbound }, errors);
   return errors;
 }

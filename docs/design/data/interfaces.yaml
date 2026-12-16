@@ -1,0 +1,93 @@
+# IF一覧（外とのつながり）。env には使う環境変数の名前だけを書き、値は書かない。
+# 外部サービスの鍵ではない環境変数は other_env に用途と一緒に書く。コードの process.env と完全に一致させる（npm run design:check が確かめる）。
+interfaces:
+  - id: openai
+    label: OpenAI
+    direction: outbound
+    method: HTTPS の API（openai のライブラリで Responses API を呼ぶ）
+    exchanges: メッセージのテキスト、カテゴリのコンテキスト、参照したログ、GitHub から読んだ中身を渡し、AI のメッセージ、カテゴリの判定、ログの下書き、TODO の案を受け取る。
+    auth: API キー
+    env: [OPENAI_API_KEY]
+    down_impact: 「話す」で AI のメッセージが返らない。ログを生成できない。TODO の案が作れない（元のメッセージのテキストで TODO の追加が開く）。「書く」の送信と画像・動画の保存はできる。
+
+  - id: instagram
+    label: Instagram
+    direction: outbound
+    method: HTTPS の API（Instagram Graph API）
+    exchanges: 記事のタイトルと画像の URL を渡して Instagram に投稿する。アクセストークンを新しいものに取り替える。
+    auth: アクセストークン。シークレット（app_secrets）に暗号化して置き、毎日の Cron で、30日たったものを更新する。
+    env: [INSTAGRAM_ACCESS_TOKEN]
+    down_impact: Instagram投稿ができない。トークンの更新が失敗し、Gmail で失敗の通知が届く。
+    notes:
+      - 今のコードでは INSTAGRAM_ACCESS_TOKEN を、メディアを追加（/api/add-log-media）のエラー文から値を隠すためだけに使う。トークンそのものはシークレットから読む。要件（worktable-instagram-token-refresh の R-13）では、初回投入の後に Vercel から消すことになっている。
+
+  - id: site-api
+    label: サイトのログ API
+    direction: outbound
+    method: HTTPS の API（サイト mountain-book-dyeshop の /api/logs）
+    exchanges: ログの検索と、slug を指定したログ1件の読み出し。
+    auth: API キー
+    env: [LOG_API_BASE_URL, LOG_API_KEY]
+    down_impact: 「話す」で AI が過去のログを参照できない。Instagram投稿ができない（記事を読めないため）。
+
+  - id: site-files
+    label: サイトの記事ファイル
+    direction: outbound
+    method: ファイルの直接書き込み（PC で worktable と同じ場所に置いたサイトのリポジトリ ../mountain-book-dyeshop の data/logs/）
+    exchanges: ログのファイル（data/logs/<ログ種別>/<slug>.ts）と、ログの一覧（data/logs/index.ts）。メディアを追加では、ログのファイルの media 欄を書き足す。
+    auth: なし（同じ PC のフォルダに書く）
+    down_impact: 登録とメディアを追加ができない（本番にはサイトのリポジトリがないので、どちらもローカルでだけできる）。push とデプロイは本人が行う。
+
+  - id: r2
+    label: Cloudflare R2
+    direction: outbound
+    method: S3 互換の API。アップロードは、サーバーが作った署名つき URL に、ブラウザから直接送る。表示は公開側の URL から読む。
+    exchanges: 画像・動画の画像本体・動画本体とサムネイル（公開側の media/）、変換前の画像（仮置き側の tmp/）、メディアを追加で Google Drive から取った記事の画像・動画（公開側の logs/<slug>/）。
+    auth: アクセスキー
+    env: [R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, R2_STAGING_BUCKET_NAME, NEXT_PUBLIC_MEDIA_BASE_URL]
+    down_impact: 画像・動画を送れない、表示できない、消せない。テキストだけの送信はできる。
+    notes:
+      - NEXT_PUBLIC_MEDIA_BASE_URL は、公開側の画像・動画を読む URL の先頭。ブラウザでも使う。
+
+  - id: github-mcp
+    label: GitHub MCP
+    direction: outbound
+    method: GitHub の MCP サーバー（読み取り専用）を HTTPS で呼ぶ
+    exchanges: worktable と mountain-book-dyeshop のリポジトリの、ファイルの中身、コードの検索結果、最近のコミット。「話す」で AI が必要なときに読む。
+    auth: トークン
+    env: [GITHUB_MCP_TOKEN]
+    down_impact: 「話す」で AI がコードや最近のコミットを読めない。
+
+  - id: gmail
+    label: Gmail
+    direction: outbound
+    method: メール送信（SMTP。smtp.gmail.com）
+    exchanges: Instagram のアクセストークンの更新が、成功したか失敗したかのメール（本人宛て）。
+    auth: Gmail のアプリパスワード
+    env: [GMAIL_USER, GMAIL_APP_PASSWORD]
+    down_impact: 更新の通知が届かない（トークンの更新そのものは続く）。
+
+  - id: google-drive
+    label: Google Drive
+    direction: outbound
+    method: HTTPS の API（Google Drive API、読み取り専用）
+    exchanges: slug と同じ名前のフォルダにある画像・動画を読み、R2 に置く（メディアを追加）。
+    auth: サービスアカウントの鍵ファイル（credentials/ の JSON。環境変数は使わない）
+    down_impact: メディアを追加ができない。
+    status: deprecated
+    deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
+
+  - id: vercel-cron
+    label: Vercel の Cron
+    direction: inbound
+    method: Vercel が決まった時刻に HTTPS で API を呼ぶ（vercel.json）
+    exchanges: 毎日、日本時間 3:00 に Instagram のトークンの更新、3:30 に送信の途中で止まった画像・動画の後片付けを呼ぶ。
+    auth: Authorization ヘッダーの合言葉（CRON_SECRET）
+    env: [CRON_SECRET]
+    down_impact: トークンが更新されず、期限が切れると Instagram投稿ができなくなる。送信の途中で止まった画像・動画が、R2 と DB に残り続ける。
+
+other_env:
+  - name: DATABASE_URL
+    purpose: Neon（Postgres）の接続先。ローカルと本番で同じ DB を使っている。
+  - name: APP_ENCRYPTION_KEY
+    purpose: シークレット（app_secrets）の値を暗号化・復号する鍵。

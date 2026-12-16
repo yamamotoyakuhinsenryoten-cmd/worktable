@@ -6,6 +6,12 @@ import { join } from "node:path";
 import { validateDesign } from "../scripts/design/lib/validate.mjs";
 import { loadDesign } from "../scripts/design/lib/load.mjs";
 
+function writeNewEmpty(dir) {
+  writeFileSync(join(dir, "data", "apis.yaml"), "apis: []\n");
+  writeFileSync(join(dir, "data", "screens.yaml"), "screens: []\n");
+  writeFileSync(join(dir, "data", "interfaces.yaml"), "interfaces: []\nother_env: []\n");
+}
+
 function design() {
   return {
     tables: [
@@ -129,6 +135,7 @@ test("loadDesign reads both files and names the file on a syntax error", () => {
   mkdirSync(join(dir, "data"));
   writeFileSync(join(dir, "data", "tables.yaml"), "tables:\n  - name: a\n    status: planned\n");
   writeFileSync(join(dir, "data", "glossary.yaml"), "terms: []\n");
+  writeNewEmpty(dir);
   const loaded = loadDesign(dir);
   assert.equal(loaded.tables[0].name, "a");
   assert.deepEqual(loaded.glossary, []);
@@ -142,5 +149,127 @@ test("loadDesign rejects a missing top-level key", () => {
   mkdirSync(join(dir, "data"));
   writeFileSync(join(dir, "data", "tables.yaml"), "table:\n  - name: a\n");
   writeFileSync(join(dir, "data", "glossary.yaml"), "terms: []\n");
+  writeNewEmpty(dir);
   assert.throws(() => loadDesign(dir), /tables\.yaml.*tables/);
+});
+
+// ---- 2回目: API一覧・画面一覧・IF一覧 ----
+
+function full() {
+  const d = design();
+  d.screens = [
+    { id: "main", label: "メイン画面", description: "セッションを選んで書く", mobile: "書く", desktop: "書く、ログを生成" },
+    { id: "log-draft", label: "下書き", description: "x", mobile: "使えない", desktop: "直す", opens_from: "main" },
+  ];
+  d.interfaces = [
+    { id: "openai", label: "OpenAI", direction: "outbound", method: "HTTPS の API", exchanges: "x", auth: "API キー", env: ["OPENAI_API_KEY"], down_impact: "話せない" },
+    { id: "r2", label: "R2", direction: "outbound", method: "S3 互換の API", exchanges: "x", auth: "鍵", env: ["R2_KEY", "CRON_SECRET"], down_impact: "x" },
+    { id: "vercel-cron", label: "Vercel の Cron", direction: "inbound", method: "HTTPS", exchanges: "x", auth: "鍵", env: ["CRON_SECRET"], down_impact: "x" },
+  ];
+  d.otherEnv = [{ name: "DATABASE_URL", purpose: "DB の接続先" }, { name: "CRON_SECRET", purpose: "重ねて書いてもよい" }];
+  d.apis = [
+    { path: "/api/sessions", method: "GET", label: "一覧", description: "x", callers: ["main"], environment: "both", reads: ["sessions"], status: "current" },
+    { path: "/api/chat", method: "POST", label: "話す", description: "x", callers: ["main", "log-draft"], environment: "both", reads: ["messages"], writes: ["messages", "r2"], interfaces: ["openai"], status: "current", notes: ["x"] },
+    { path: "/api/cron/x", method: "GET", label: "片づけ", description: "x", callers: ["vercel-cron"], environment: "both", status: "deprecated", deprecated_reason: "なくす" },
+  ];
+  return d;
+}
+
+test("accepts valid apis, screens and interfaces", () => {
+  assert.deepEqual(validateDesign(full()), []);
+});
+
+test("rejects unknown references", () => {
+  const d = full();
+  d.apis[0].callers = ["nowhere"];
+  d.apis[0].reads = ["no_table"];
+  d.apis[1].interfaces = ["vercel-cron"];
+  d.apis[1].writes = ["no_store"];
+  const errors = validateDesign(d);
+  for (const name of ["nowhere", "no_table", "vercel-cron", "no_store"]) {
+    assert.ok(errors.some((e) => e.startsWith("apis.yaml:") && e.includes(name)), `${name}\n${errors.join("\n")}`);
+  }
+});
+
+test("requires deprecated_reason for deprecated items", () => {
+  const d = full();
+  delete d.apis[2].deprecated_reason;
+  d.screens[0].status = "deprecated";
+  d.interfaces[0].status = "deprecated";
+  const errors = validateDesign(d);
+  for (const file of ["apis.yaml", "screens.yaml", "interfaces.yaml"]) {
+    assert.ok(errors.some((e) => e.startsWith(file) && e.includes("deprecated_reason")), `${file}\n${errors.join("\n")}`);
+  }
+});
+
+test("rejects duplicate api path and method", () => {
+  const d = full();
+  d.apis.push({ ...d.apis[0] });
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.startsWith("apis.yaml: apis[3]") && e.includes("GET /api/sessions")), errors.join("\n"));
+  // 同じパスでもメソッドが違えばよい
+  const ok = full();
+  ok.apis.push({ ...ok.apis[0], method: "POST" });
+  assert.deepEqual(validateDesign(ok), []);
+});
+
+test("rejects unknown keys in the new files", () => {
+  const d = full();
+  d.apis[0].caller = ["main"];
+  d.screens[1].mobil = "x";
+  d.interfaces[2].envs = [];
+  d.otherEnv[0].note = "x";
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.includes("apis.yaml: apis[0]: 知らないキー caller")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("screens.yaml: screens[1]: 知らないキー mobil")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("interfaces.yaml: interfaces[2]: 知らないキー envs")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.includes("interfaces.yaml: other_env[0]: 知らないキー note")), errors.join("\n"));
+});
+
+test("rejects wrong values in the new files", () => {
+  const d = full();
+  d.apis[0].method = "FETCH";
+  d.apis[0].environment = "prod";
+  delete d.screens[0].mobile;
+  d.screens[1].id = "Log Draft";
+  d.interfaces[0].direction = "both";
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.startsWith("apis.yaml: apis[0]") && e.includes("method")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.startsWith("apis.yaml: apis[0]") && e.includes("environment")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.startsWith("screens.yaml: screens[0]") && e.includes("mobile")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.startsWith("screens.yaml: screens[1]") && e.includes("id")), errors.join("\n"));
+  assert.ok(errors.some((e) => e.startsWith("interfaces.yaml: interfaces[0]") && e.includes("direction")), errors.join("\n"));
+});
+
+function writeDesignDir(files) {
+  const dir = mkdtempSync(join(tmpdir(), "design-"));
+  mkdirSync(join(dir, "data"));
+  const all = {
+    "tables.yaml": "tables: []\n",
+    "glossary.yaml": "terms: []\n",
+    "apis.yaml": "apis: []\n",
+    "screens.yaml": "screens: []\n",
+    "interfaces.yaml": "interfaces: []\nother_env: []\n",
+    ...files,
+  };
+  for (const [name, text] of Object.entries(all)) writeFileSync(join(dir, "data", name), text);
+  return dir;
+}
+
+test("loadDesign reads the new files", () => {
+  const dir = writeDesignDir({
+    "apis.yaml": "apis:\n  - path: /api/x\n",
+    "interfaces.yaml": "interfaces:\n  - id: a\nother_env:\n  - name: B\n",
+  });
+  const loaded = loadDesign(dir);
+  assert.equal(loaded.apis[0].path, "/api/x");
+  assert.deepEqual(loaded.screens, []);
+  assert.equal(loaded.interfaces[0].id, "a");
+  assert.equal(loaded.otherEnv[0].name, "B");
+});
+
+test("interfaces file allows only interfaces and other_env at the top", () => {
+  assert.throws(() => loadDesign(writeDesignDir({ "interfaces.yaml": "interfaces: []\nother_env: []\nextra: []\n" })), /interfaces\.yaml.*extra/);
+  assert.throws(() => loadDesign(writeDesignDir({ "interfaces.yaml": "interfaces: []\n" })), /interfaces\.yaml.*other_env/);
+  assert.throws(() => loadDesign(writeDesignDir({ "screens.yaml": "screen: []\n" })), /screens\.yaml/);
 });

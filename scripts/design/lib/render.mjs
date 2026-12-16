@@ -2,7 +2,7 @@
 // ER図は Viz.js（Graphviz、CDN）がブラウザで描く。スクリプトが動かなくても、表はすべて読める。
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
 
-const NOT_YET = "未作成（2回目以降で作る）";
+const NOT_YET = "未作成（3回目で作る）";
 const SITE = "Worktable 設計書";
 const VIZ_URL = "https://cdn.jsdelivr.net/npm/@viz-js/viz@3.14.0/+esm";
 
@@ -202,6 +202,18 @@ nav.tabs a[aria-selected="true"] { background: #fff; border-color: var(--accent)
 .panel { padding-top: 4px; }
 .tabs-on .panel:not(.active) { display: none; }
 .tabs-on .panel > h2:first-child { margin-top: 16px; }
+.deprecated { display: inline-block; color: #fff; background: #8a5a00; border-radius: 4px; padding: 0 8px; font-size: 0.8rem; font-weight: bold; vertical-align: middle; }
+tr.is-deprecated > * { background: #f7f3ea; color: #5b5040; }
+.wide { overflow-x: auto; }
+.apis td:last-child, .screens td:last-child, .interfaces td:last-child { min-width: 8em; }
+.apis td:nth-child(2), .apis td:nth-child(5), .interfaces td:nth-child(2) { white-space: nowrap; }
+.apis td:nth-child(3) { min-width: 22em; }
+.apis td:nth-child(4), .apis td:nth-child(6), .apis td:nth-child(7), .apis td:nth-child(8) { min-width: 8em; }
+.screens td:nth-child(2), .screens td:nth-child(3), .screens td:nth-child(4) { min-width: 14em; }
+.interfaces td:nth-child(3), .interfaces td:nth-child(4), .interfaces td:nth-child(5), .interfaces td:nth-child(7) { min-width: 12em; }
+.interfaces td:nth-child(6) code { overflow-wrap: normal; white-space: nowrap; }
+td a[href^="apis.html#"] { white-space: nowrap; }
+.apis th code { white-space: nowrap; overflow-wrap: normal; }
 `;
 
 const LEGEND = `<p class="legend">${plannedMark} は第2段の予定（列は未定）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
@@ -233,9 +245,6 @@ ${scripts}
 const BACK = '<a href="index.html">Worktable 設計書（入口）</a>';
 
 function renderIndex(generatedAt) {
-  const later = ["API一覧", "画面一覧", "IF一覧", "方式設計"]
-    .map((name) => `<li>${name}: <span class="not-yet">${NOT_YET}</span></li>`)
-    .join("\n");
   return page({
     title: SITE,
     generatedAt,
@@ -245,7 +254,10 @@ function renderIndex(generatedAt) {
 <ul class="pages">
 <li><a href="glossary.html">用語一覧</a>: Worktable で使う言葉と、画面・会話・コードでの呼び方、紛らわしい言葉との違い。</li>
 <li><a href="data.html">データ設計</a>: ER図と、テーブルごとの定義（列、制約、インデックス、気づいたこと）。</li>
-${later}
+<li><a href="apis.html">API一覧</a>: app/api/ の API ごとに、何をするか、呼ぶ画面、使える環境、読み書きするデータ、外部。</li>
+<li><a href="screens.html">画面一覧</a>: 画面ごとに、何をする画面か、スマホ幅と PC 幅でできること、使う API。</li>
+<li><a href="interfaces.html">IF一覧</a>: 外とのつながりごとに、向き、方式、認証と環境変数の名前、止まったら何ができなくなるか。</li>
+<li>方式設計: <span class="not-yet">${NOT_YET}</span></li>
 </ul>
 </section>`,
   });
@@ -255,7 +267,7 @@ function renderGlossaryPage(design, known, generatedAt) {
   return page({
     title: "用語一覧",
     generatedAt,
-    crumbs: `${BACK} ／ <a href="data.html">データ設計</a>`,
+    crumbs: crumbs("glossary.html"),
     body: `${LEGEND}
 <p class="legend">「テーブル」の欄から、データ設計のそのテーブルのタブに飛べる。</p>
 <div class="glossary-wrap">
@@ -326,7 +338,7 @@ ${renderTableSummary(design.tables)}
   return page({
     title: "データ設計",
     generatedAt,
-    crumbs: `${BACK} ／ <a href="glossary.html">用語一覧</a>`,
+    crumbs: crumbs("data.html"),
     body: `${LEGEND}
 <nav class="tabs" aria-label="データ設計のタブ">
 ${tabs}
@@ -339,12 +351,185 @@ ${design.tables.map((t) => renderTable(t, known, design.glossary)).join("\n")}
   });
 }
 
-/** @returns {Record<"index.html" | "glossary.html" | "data.html", string>} */
+// ---- 2回目: API一覧・画面一覧・IF一覧 ----
+
+const METHOD_ORDER = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+/** API の id。メソッドとパスから作り、/、[、] は - にする（例 PATCH--api-sessions--id-） */
+const apiId = (api) => `${api.method}-${api.path}`.replace(/[/[\]]/g, "-");
+const sortApis = (apis) =>
+  [...apis].sort((a, b) =>
+    a.path === b.path ? METHOD_ORDER.indexOf(a.method) - METHOD_ORDER.indexOf(b.method) : a.path < b.path ? -1 : 1,
+  );
+const deprecatedMark = '<span class="deprecated">廃止予定</span>';
+const isDeprecated = (item) => item.status === "deprecated";
+const rowClass = (item) => (isDeprecated(item) ? ' class="is-deprecated"' : "");
+const statusCell = (item) => (isDeprecated(item) ? `${deprecatedMark}<br>${prose(item.deprecated_reason)}` : "現状");
+const notesHtml = (item) => {
+  const notes = list(item.notes);
+  return notes.length ? `<ul class="notes">${notes.map((n) => `<li>${prose(n)}</li>`).join("")}</ul>` : "";
+};
+const joinLinks = (items) => items.join("<br>");
+const apiLink = (api, prefix = "apis.html") =>
+  `<a href="${prefix}#${escapeHtml(apiId(api))}">${escapeHtml(api.method)} ${escapeHtml(api.path)}</a>${
+    isDeprecated(api) ? ` ${deprecatedMark}` : ""
+  }`;
+
+/** 名前から、行き先へのリンクを作る道具をまとめる */
+function linker(design) {
+  const tables = new Map(design.tables.map((t) => [t.name, t]));
+  const screens = new Map((design.screens ?? []).map((s) => [s.id, s]));
+  const ifs = new Map((design.interfaces ?? []).map((i) => [i.id, i]));
+  const screenLink = (id, prefix = "screens.html") =>
+    screens.has(id) ? `<a href="${prefix}#${escapeHtml(id)}">${escapeHtml(screens.get(id).label)}</a>` : null;
+  const ifLink = (id, prefix = "interfaces.html") =>
+    ifs.has(id) ? `<a href="${prefix}#${escapeHtml(id)}">${escapeHtml(ifs.get(id).label)}</a>` : null;
+  const tableRef = (name) =>
+    tables.has(name) ? `<a href="data.html#${escapeHtml(name)}">${named(tables.get(name).label, name)}</a>` : null;
+  return {
+    caller: (id) => screenLink(id) ?? ifLink(id) ?? escapeHtml(id),
+    data: (name) => tableRef(name) ?? ifLink(name) ?? escapeHtml(name),
+    iface: (id) => ifLink(id) ?? escapeHtml(id),
+    screenLink,
+  };
+}
+
+function crumbs(self) {
+  const pages = [
+    ["glossary.html", "用語一覧"],
+    ["data.html", "データ設計"],
+    ["apis.html", "API一覧"],
+    ["screens.html", "画面一覧"],
+    ["interfaces.html", "IF一覧"],
+  ];
+  return [BACK, ...pages.filter(([file]) => file !== self).map(([file, name]) => `<a href="${file}">${name}</a>`)].join(" ／ ");
+}
+
+const DEPRECATED_LEGEND = `<p class="legend">${deprecatedMark} はなくす予定のもの（理由つき）。<span class="needs-check">要確認: …</span> はコードや文書から読み取れず、確かめていないこと。</p>`;
+
+function renderApisPage(design, generatedAt) {
+  const link = linker(design);
+  const rows = sortApis(design.apis ?? [])
+    .map(
+      (api) => `<tr id="${escapeHtml(apiId(api))}"${rowClass(api)}>
+<th scope="row"><code>${escapeHtml(api.path)}</code></th>
+<td><code>${escapeHtml(api.method)}</code></td>
+<td><strong>${escapeHtml(api.label)}</strong><br>${prose(api.description)}${notesHtml(api)}</td>
+<td>${joinLinks(list(api.callers).map(link.caller))}</td>
+<td>${api.environment === "local" ? "ローカルだけ" : "本番とローカル"}</td>
+<td>${joinLinks(list(api.reads).map(link.data))}</td>
+<td>${joinLinks(list(api.writes).map(link.data))}</td>
+<td>${joinLinks(list(api.interfaces).map(link.iface))}</td>
+<td>${statusCell(api)}</td>
+</tr>`,
+    )
+    .join("\n");
+  return page({
+    title: "API一覧",
+    generatedAt,
+    crumbs: crumbs("apis.html"),
+    body: `${DEPRECATED_LEGEND}
+<p class="legend">app/api/ の API をすべて載せる（パス、メソッドの順）。「呼ぶ画面」には、画面ではない呼び出し元（Vercel の Cron など）も IF一覧へのリンクで出す。「読むデータ」「書くデータ」はテーブルか、DB の外の置き場所（IF一覧）。</p>
+<div class="wide">
+<table class="apis">
+<thead><tr><th>パス</th><th>メソッド</th><th>何をするか</th><th>呼ぶ画面</th><th>使える環境</th><th>読むデータ</th><th>書くデータ</th><th>外部</th><th>状態</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>
+</div>`,
+  });
+}
+
+function renderScreensPage(design, generatedAt) {
+  const link = linker(design);
+  const apis = sortApis(design.apis ?? []);
+  const rows = (design.screens ?? [])
+    .map((screen) => {
+      const used = apis.filter((api) => list(api.callers).includes(screen.id));
+      const from = screen.opens_from ? `<br><small>${link.screenLink(screen.opens_from, "") ?? escapeHtml(screen.opens_from)} から開く</small>` : "";
+      return `<tr id="${escapeHtml(screen.id)}"${rowClass(screen)}>
+<th scope="row">${escapeHtml(screen.label)}${from}</th>
+<td>${prose(screen.description)}${notesHtml(screen)}</td>
+<td>${prose(screen.mobile)}</td>
+<td>${prose(screen.desktop)}</td>
+<td>${joinLinks(used.map((api) => apiLink(api)))}</td>
+<td>${statusCell(screen)}</td>
+</tr>`;
+    })
+    .join("\n");
+  return page({
+    title: "画面一覧",
+    generatedAt,
+    crumbs: crumbs("screens.html"),
+    body: `${DEPRECATED_LEGEND}
+<p class="legend">1画面は、見て「画面」と感じる単位（メイン画面の上に重ねて開くものも1画面）。スマホ幅は 768px 未満、PC 幅は 768px 以上。「使う API」は、API一覧で「呼ぶ画面」にこの画面があるもの。</p>
+<div class="wide">
+<table class="screens">
+<thead><tr><th>画面</th><th>何をする画面か</th><th>スマホ幅でできること</th><th>PC 幅でできること</th><th>使う API</th><th>状態</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>
+</div>`,
+  });
+}
+
+function renderInterfacesPage(design, generatedAt) {
+  const apis = sortApis(design.apis ?? []);
+  const rows = (design.interfaces ?? [])
+    .map((item) => {
+      const used = apis.filter((api) =>
+        [api.interfaces, api.reads, api.writes, api.callers].some((names) => list(names).includes(item.id)),
+      );
+      return `<tr id="${escapeHtml(item.id)}"${rowClass(item)}>
+<th scope="row">${escapeHtml(item.label)}</th>
+<td>${item.direction === "inbound" ? "受け側<br><small>向こうから呼ばれる</small>" : "外へ<br><small>こちらから呼ぶ</small>"}</td>
+<td>${prose(item.method)}</td>
+<td>${prose(item.exchanges)}${notesHtml(item)}</td>
+<td>${prose(item.auth)}</td>
+<td>${list(item.env).map(code).join("<br>")}</td>
+<td>${prose(item.down_impact)}</td>
+<td>${joinLinks(used.map((api) => apiLink(api)))}</td>
+<td>${statusCell(item)}</td>
+</tr>`;
+    })
+    .join("\n");
+  const other = (design.otherEnv ?? [])
+    .map((e) => `<tr><th scope="row">${code(e.name)}</th><td>${prose(e.purpose)}</td></tr>`)
+    .join("\n");
+  return page({
+    title: "IF一覧",
+    generatedAt,
+    crumbs: crumbs("interfaces.html"),
+    body: `${DEPRECATED_LEGEND}
+<p class="legend">Worktable と外とのつながり。環境変数は名前だけを書き、値は書かない。「使う API」は、外部・読むデータ・書くデータ・呼ぶ画面のどれかにこのつながりがある API。</p>
+<div class="wide">
+<table class="interfaces">
+<thead><tr><th>つながり</th><th>向き</th><th>方式</th><th>やりとりする中身</th><th>認証</th><th>環境変数</th><th>止まったら</th><th>使う API</th><th>状態</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>
+</div>
+<h2>外部サービスの鍵ではない環境変数</h2>
+<table class="other-env">
+<thead><tr><th>名前</th><th>用途</th></tr></thead>
+<tbody>
+${other}
+</tbody>
+</table>`,
+  });
+}
+
+/** @returns {Record<"index.html" | "glossary.html" | "data.html" | "apis.html" | "screens.html" | "interfaces.html", string>} */
 export function renderPages(design, { generatedAt }) {
   const known = new Set(design.tables.map((t) => t.name));
   return {
     "index.html": renderIndex(generatedAt),
     "glossary.html": renderGlossaryPage(design, known, generatedAt),
     "data.html": renderDataPage(design, known, generatedAt),
+    "apis.html": renderApisPage(design, generatedAt),
+    "screens.html": renderScreensPage(design, generatedAt),
+    "interfaces.html": renderInterfacesPage(design, generatedAt),
   };
 }

@@ -1,6 +1,6 @@
 # Worktable 設計書
 
-Worktable 全体の構造（用語、テーブル、つながり）を YAML で持ち、設計書ごとの HTML にして見る。
+Worktable 全体の構造（用語、テーブル、API、画面、外とのつながり）を YAML で持ち、設計書ごとの HTML にして見る。
 
 ## フォルダ
 
@@ -8,10 +8,13 @@ Worktable 全体の構造（用語、テーブル、つながり）を YAML で�
 |---|---|
 | `data/glossary.yaml` | 用語一覧 |
 | `data/tables.yaml` | テーブル定義（ER図はここから自動で描く） |
+| `data/apis.yaml` | API一覧 |
+| `data/screens.yaml` | 画面一覧 |
+| `data/interfaces.yaml` | IF一覧（外とのつながり）と、外部サービスの鍵ではない環境変数 |
 | `source/` | 本番 DB の構造（列、制約、インデックスの JSON 3つ）と、取り直すための SQL。DB 構造の正 |
-| `dist/` | 生成した HTML（`index.html`、`glossary.html`、`data.html`）。コミットしない |
+| `dist/` | 生成した HTML（6つ）。コミットしない |
 
-API一覧、画面一覧、IF一覧、方式設計は2回目以降で足す。
+方式設計は3回目で足す。
 
 ## コマンド
 
@@ -19,17 +22,26 @@ API一覧、画面一覧、IF一覧、方式設計は2回目以降で足す。
 npm run design:check
 ```
 
-YAML の形と、YAML と `source/` の DB 構造のずれを確かめる。ずれがあれば一覧が出て、終了コード1になる（`npm test` でも同じことを確かめる）。
+YAML の形と、次のずれを確かめる。ずれがあれば一覧が出て、終了コード1になる（`npm test` でも同じことを確かめる）。
+
+- テーブル定義と `source/` の DB 構造
+- API一覧と、コードの API（`app/api/**/route.ts` のパスと、`export` した GET・POST・PUT・PATCH・DELETE）
+- IF一覧（つながりの `env` と `other_env`）と、コード（`app/` と `lib/` の `.ts`・`.tsx`）の `process.env.名前`（`NODE_ENV` は除く）
 
 ```powershell
 npm run design:build
 ```
 
-`dist/` に3つの HTML を作る。Chrome で `dist/index.html`（入口）を開いて見る。
+`dist/` に6つの HTML を作る。Chrome で `dist/index.html`（入口）を開いて見る。
 
 - `index.html`: 入口。各設計書へのリンク
 - `glossary.html`: 用語一覧。「テーブル」の欄からデータ設計のそのテーブルのタブに飛べる
 - `data.html`: データ設計。ER図のタブと、テーブルごとのタブ。`data.html#messages` のようにテーブル名をつけて開くと、そのテーブルのタブが開く
+- `apis.html`: API一覧。呼ぶ画面、読み書きするデータ（テーブルか IF）、外部へリンクする
+- `screens.html`: 画面一覧。画面ごとに、その画面が呼ぶ API へリンクする
+- `interfaces.html`: IF一覧。つながりごとに、それを使う API へリンクする。最後に、外部サービスの鍵ではない環境変数の表
+
+廃止予定のものは「廃止予定」の印と理由つきで出る。
 
 ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中は「論理名（物理名）｜型｜キー」。読み込めないときは、ER図の場所に元の文字（DOT）が出る。スクリプトが動かないときは、タブをやめて全部を縦に並べて出す（表はそのまま読める）。
 
@@ -75,6 +87,59 @@ ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中
 | `table` | 対応するテーブル名（tables.yaml にあるもの） |
 | `confusable` | 紛らわしい言葉との違い（`term` と `difference` の組の配列） |
 
+### apis.yaml
+
+トップは `apis:` の配列。1件 = 1つのパスの1つのメソッド。今ある API はすべて載せ、第2段で増える API は載せない。
+
+| キー | 中身 |
+|---|---|
+| `path` | パス（例 `/api/sessions/[id]`。必須） |
+| `method` | `GET`、`POST`、`PUT`、`PATCH`、`DELETE`（必須） |
+| `label` | 何をするか、短く（必須） |
+| `description` | 説明（必須） |
+| `callers` | 呼ぶ画面の `id` か、受け側のつながり（`direction: inbound`）の `id` の配列（必須） |
+| `environment` | `both`（本番とローカル）か `local`（ローカルだけ）（必須） |
+| `reads`、`writes` | 読む・書くデータ。テーブル名か、IF の `id`（R2、サイトの記事ファイルなど）の配列 |
+| `interfaces` | 呼び出す外部（`direction: outbound` の IF の `id`）の配列 |
+| `status` | `current` か `deprecated`（必須） |
+| `deprecated_reason` | なくす理由（`deprecated` のとき必須） |
+| `notes` | 気づいたこと（文字列の配列） |
+
+- 同じ `path` と `method` の組は1つだけ。存在しない画面・テーブル・IF の名前はエラーになる。
+
+### screens.yaml
+
+トップは `screens:` の配列。1画面は、見て「画面」と感じる単位。メイン画面の上に重ねて開くもの（下書きなど）も1画面に数え、`opens_from` に開く元の画面を書く。画面の一部を開け閉めするだけのもの（セッションの一覧など）は、その画面の説明に含める。コードとの自動の突き合わせはしない。
+
+| キー | 中身 |
+|---|---|
+| `id` | 英小文字・数字とハイフン（必須） |
+| `label` | 画面名（必須） |
+| `description` | 何をする画面か（必須） |
+| `mobile` | スマホ幅（768px 未満）でできること。使えないときは「使えない」（必須） |
+| `desktop` | PC 幅（768px 以上）でできること（必須） |
+| `opens_from` | どの画面から開くか（画面の `id`） |
+| `status`、`deprecated_reason`、`notes` | API と同じ（`status` は省略すると `current`） |
+
+### interfaces.yaml
+
+トップは `interfaces:` と `other_env:` の2つ。
+
+| キー（`interfaces`） | 中身 |
+|---|---|
+| `id` | 英小文字・数字とハイフン（必須） |
+| `label` | 相手の名前（必須） |
+| `direction` | `outbound`（こちらから呼ぶ）か `inbound`（向こうから呼ばれる）（必須） |
+| `method` | 方式（例「HTTPS の API」「ファイルの直接書き込み」。必須） |
+| `exchanges` | やりとりする中身（必須） |
+| `auth` | 認証の仕方（必須） |
+| `env` | 使う環境変数の名前の配列。値は書かない |
+| `down_impact` | 止まったら何ができなくなるか（必須） |
+| `status`、`deprecated_reason`、`notes` | API と同じ（`status` は省略すると `current`） |
+
+- `other_env`: 外部サービスの鍵ではない環境変数（DB の接続先、暗号化の鍵など）。`name` と `purpose`（用途）が必須。
+- 同じ環境変数を2つのつながりに書いてもよい（複数の外部で同じ鍵を使うことがあるため）。
+
 ## DB 構造の取り直し
 
 1. `source/schema-queries.sql` の3本を Neon の SQL Editor で実行する（構造だけで、データは読まない）。
@@ -84,3 +149,7 @@ ER図はネットから Viz.js（Graphviz）を読み込んで描く。箱の中
 ## 改修でテーブルを変えたら
 
 migration と一緒に、`data/tables.yaml` と `source/` の JSON を直す（JSON は取り直す）。`npm run design:check` が通ることを確かめてからコミットする。
+
+## 改修で API や環境変数を足したり消したりしたら
+
+`data/apis.yaml`（API）や `data/interfaces.yaml`（環境変数）も一緒に直す。直さないと `npm run design:check` と `npm test` が落ち、何が足りないかが出る。画面を足したり消したりしたら、`data/screens.yaml` も直す（こちらは自動では確かめない）。
