@@ -65,3 +65,13 @@ export function plannedCounts(design) {
   }
   return [...counts.values()].sort((a, b) => String(a.slug).localeCompare(String(b.slug)));
 }
+
+/**
+ * npm run design:check -- --done <slug> で使う。その slug の予定と変更予定が残っていれば、残っている場所を1行ずつ返す。
+ * @returns {string[]}
+ */
+export function doneProblems(design, slug) {
+  return plannedItems(design)
+    .filter((item) => item.slug === slug)
+    .map((item) => `${item.kind === "planned" ? "予定" : "変更予定"}（${slug}）が残っている: ${item.where}`);
+}

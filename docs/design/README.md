@@ -27,6 +27,14 @@ YAML の形と方式設計の断片の形、次のずれを確かめる。ずれ
 - API一覧と、コードの API（`app/api/**/route.ts` のパスと、`export` した GET・POST・PUT・PATCH・DELETE）
 - IF一覧（つながりの `env` と `other_env`）と、コード（`app/` と `lib/` の `.ts`・`.tsx`）の `process.env.名前`（`NODE_ENV` は除く）
 
+予定（`status: planned`、`planned_env`）のものは比べない。ただし、予定のものがもう DB やコードにあれば「予定のままになっている」として落ちる。
+
+```powershell
+npm run design:check -- --done <slug>
+```
+
+上に加えて、その要件定義書（`docs/requirements/<slug>.md`）の予定と変更予定が1つでも残っていたら落ち、残っている場所が一覧で出る。実装の最後に、印の外し忘れがないかを確かめるために流す。
+
 ```powershell
 npm run design:build
 ```
