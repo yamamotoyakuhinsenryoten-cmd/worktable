@@ -1,6 +1,7 @@
 // 設計書の YAML から、設計書ごとの HTML（入口、用語一覧、データ設計）を作る。
 // ER図は Viz.js（Graphviz、CDN）がブラウザで描く。スクリプトが動かなくても、表はすべて読める。
 import { columnKeys, parseForeignKey, toDot } from "./er.mjs";
+import { apiId, termId } from "./ids.mjs";
 
 const NOT_YET = "未作成（3回目で作る）";
 const SITE = "Worktable 設計書";
@@ -25,8 +26,6 @@ function prose(text) {
 
 const code = (text) => (text === null || text === undefined ? "" : `<code>${escapeHtml(text)}</code>`);
 const list = (value) => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
-/** 用語の id。用語の文字をそのまま使う。ただし空白は id に使えないので _ にする */
-const termId = (term) => String(term).replace(/\s+/g, "_");
 /** テーブルのタブへのリンク。prefix は別ページから飛ぶときの "data.html" */
 const tableLink = (name, known, prefix = "") =>
   known.has(name) ? `<a href="${prefix}#${escapeHtml(name)}">${escapeHtml(name)}</a>` : escapeHtml(name);
@@ -354,8 +353,6 @@ ${design.tables.map((t) => renderTable(t, known, design.glossary)).join("\n")}
 // ---- 2回目: API一覧・画面一覧・IF一覧 ----
 
 const METHOD_ORDER = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-/** API の id。メソッドとパスから作り、/、[、] は - にする（例 PATCH--api-sessions--id-） */
-const apiId = (api) => `${api.method}-${api.path}`.replace(/[/[\]]/g, "-");
 const sortApis = (apis) =>
   [...apis].sort((a, b) =>
     a.path === b.path ? METHOD_ORDER.indexOf(a.method) - METHOD_ORDER.indexOf(b.method) : a.path < b.path ? -1 : 1,

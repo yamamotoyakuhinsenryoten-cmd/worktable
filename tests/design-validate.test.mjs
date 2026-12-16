@@ -10,6 +10,8 @@ function writeNewEmpty(dir) {
   writeFileSync(join(dir, "data", "apis.yaml"), "apis: []\n");
   writeFileSync(join(dir, "data", "screens.yaml"), "screens: []\n");
   writeFileSync(join(dir, "data", "interfaces.yaml"), "interfaces: []\nother_env: []\n");
+  mkdirSync(join(dir, "pages"), { recursive: true });
+  writeFileSync(join(dir, "pages", "architecture.html"), "");
 }
 
 function design() {
@@ -253,6 +255,8 @@ function writeDesignDir(files) {
     ...files,
   };
   for (const [name, text] of Object.entries(all)) writeFileSync(join(dir, "data", name), text);
+  mkdirSync(join(dir, "pages"));
+  writeFileSync(join(dir, "pages", "architecture.html"), "");
   return dir;
 }
 
@@ -272,4 +276,108 @@ test("interfaces file allows only interfaces and other_env at the top", () => {
   assert.throws(() => loadDesign(writeDesignDir({ "interfaces.yaml": "interfaces: []\nother_env: []\nextra: []\n" })), /interfaces\.yaml.*extra/);
   assert.throws(() => loadDesign(writeDesignDir({ "interfaces.yaml": "interfaces: []\n" })), /interfaces\.yaml.*other_env/);
   assert.throws(() => loadDesign(writeDesignDir({ "screens.yaml": "screen: []\n" })), /screens\.yaml/);
+});
+
+// ---- 3回目: 方式設計の断片 ----
+
+const SECTIONS = ["system", "environments", "data-stores", "upload", "registration", "auth", "failures", "open-issues"];
+
+function fragment(over = {}, order = SECTIONS) {
+  const body = {
+    system: '<pre class="graphviz">digraph { a -> b }</pre>',
+    upload: '<pre class="mermaid">sequenceDiagram\n  A->>B: x</pre>',
+    registration: '<pre class="mermaid">sequenceDiagram\n  A->>B: x</pre>',
+    environments:
+      '<p><a href="data.html#sessions">s</a> <a href="data.html#er">er</a> <a href="interfaces.html#openai">o</a> ' +
+      '<a href="interfaces.html#vercel-cron">c</a> <a href="screens.html#main">m</a> <a href="apis.html#GET--api-sessions">a</a> ' +
+      '<a href="glossary.html#作業">g</a> <a href="#open-01">o1</a> <a href="index.html">入口</a></p>',
+    "open-issues": '<ol>\n<li id="open-01">a</li>\n<li id="open-02">b</li>\n</ol>',
+    ...over,
+  };
+  return order.map((id) => `<section id="${id}">\n<h2>${id}</h2>\n${body[id] ?? "<p>x</p>"}\n</section>`).join("\n");
+}
+
+function archErrors(frag) {
+  const d = full();
+  d.architecture = frag;
+  return validateDesign(d).filter((e) => e.startsWith("architecture.html:"));
+}
+
+test("accepts a minimal valid architecture fragment", () => {
+  const d = full();
+  d.architecture = fragment();
+  assert.deepEqual(validateDesign(d), []);
+});
+
+test("requires sections in order", () => {
+  const missing = archErrors(fragment({}, SECTIONS.filter((s) => s !== "auth")));
+  assert.ok(missing.some((e) => e.includes("auth")), missing.join("\n"));
+  const swapped = archErrors(fragment({}, ["environments", "system", ...SECTIONS.slice(2)]));
+  assert.ok(swapped.some((e) => e.includes("system") || e.includes("environments")), swapped.join("\n"));
+  const noH2 = archErrors(fragment().replace("<h2>failures</h2>", "<p>失敗</p>"));
+  assert.ok(noH2.some((e) => e.includes("failures") && e.includes("h2")), noH2.join("\n"));
+  const stray = archErrors(`<p>外</p>\n${fragment()}`);
+  assert.ok(stray.length > 0, "section の外の中身はエラー");
+});
+
+test("requires diagrams where agreed", () => {
+  const noMermaid = archErrors(fragment({ upload: "<p>x</p>" }));
+  assert.ok(noMermaid.some((e) => e.includes("upload") && e.includes("mermaid")), noMermaid.join("\n"));
+  const twoMermaid = archErrors(fragment({ registration: '<pre class="mermaid">a</pre><pre class="mermaid">b</pre>' }));
+  assert.ok(twoMermaid.some((e) => e.includes("registration")), twoMermaid.join("\n"));
+  const noGraphviz = archErrors(fragment({ system: "<p>x</p>" }));
+  assert.ok(noGraphviz.some((e) => e.includes("system") && e.includes("graphviz")), noGraphviz.join("\n"));
+  const extra = archErrors(fragment({ auth: '<pre class="mermaid">sequenceDiagram</pre>' }));
+  assert.ok(extra.some((e) => e.includes("auth")), extra.join("\n"));
+});
+
+test("rejects scripts and event attributes", () => {
+  for (const bad of [
+    "<script>alert(1)</script>",
+    '<p onclick="x()">x</p>',
+    '<a href="javascript:void(0)">x</a>',
+    "<style>p{}</style>",
+    '<iframe src="index.html"></iframe>',
+    '<link rel="stylesheet" href="a.css">',
+  ]) {
+    const errors = archErrors(fragment({ auth: bad }));
+    assert.ok(errors.length > 0, `${bad} はエラー`);
+  }
+});
+
+test("rejects links to unknown targets", () => {
+  for (const href of [
+    "data.html#nosuch",
+    "interfaces.html#nosuch",
+    "screens.html#nosuch",
+    "apis.html#nosuch",
+    "glossary.html#nosuch",
+    "#nosuch",
+    "https://example.com/",
+    "other.html",
+  ]) {
+    const errors = archErrors(fragment({ auth: `<p><a href="${href}">x</a></p>` }));
+    assert.ok(errors.some((e) => e.includes(href)), `${href}\n${errors.join("\n")}`);
+  }
+});
+
+test("open issues have unique ids", () => {
+  const dup = archErrors(fragment({ "open-issues": '<ol><li id="open-01">a</li><li id="open-01">b</li></ol>' }));
+  assert.ok(dup.some((e) => e.includes("open-01")), dup.join("\n"));
+  const bad = archErrors(fragment({ "open-issues": '<ol><li id="open-1">a</li></ol>' }));
+  assert.ok(bad.some((e) => e.includes("open-1")), bad.join("\n"));
+  const noId = archErrors(fragment({ "open-issues": "<ol><li>a</li></ol>" }));
+  assert.ok(noId.some((e) => e.includes("open-issues")), noId.join("\n"));
+  const noList = archErrors(fragment({ "open-issues": "<p>なし</p>" }));
+  assert.ok(noList.some((e) => e.includes("ol")), noList.join("\n"));
+});
+
+test("loadDesign reads the architecture fragment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "design-arch-"));
+  mkdirSync(join(dir, "data"));
+  writeFileSync(join(dir, "data", "tables.yaml"), "tables: []\n");
+  writeFileSync(join(dir, "data", "glossary.yaml"), "terms: []\n");
+  writeNewEmpty(dir);
+  writeFileSync(join(dir, "pages", "architecture.html"), "<section id=\"system\"></section>\n");
+  assert.equal(loadDesign(dir).architecture, '<section id="system"></section>\n');
 });

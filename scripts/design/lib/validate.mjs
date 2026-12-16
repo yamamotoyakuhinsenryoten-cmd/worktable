@@ -1,4 +1,5 @@
 // tables.yaml と glossary.yaml の形を検証する。エラーは「<ファイル>: <場所>: <内容>」の形で返す。
+import { validateArchitecture } from "./architecture.mjs";
 
 const TABLE_KEYS = ["name", "label", "status", "description", "created_by", "columns", "constraints", "indexes", "notes"];
 const COLUMN_KEYS = ["name", "label", "type", "nullable", "default", "values", "description"];
@@ -286,5 +287,6 @@ export function validateDesign(design) {
   const screens = validateScreens(design.screens ?? [], errors);
   const { outbound, inbound } = validateInterfaces(design.interfaces ?? [], design.otherEnv ?? [], errors);
   validateApis(design.apis ?? [], { tables: tableNames, screens, outbound, inbound }, errors);
+  if (typeof design.architecture === "string") validateArchitecture(design.architecture, design, errors);
   return errors;
 }

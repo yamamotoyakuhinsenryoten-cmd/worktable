@@ -25,7 +25,16 @@ function readTop(path, file, keys) {
 
 const readTopList = (dir, file, key) => readTop(join(dir, "data", file), file, [key])[key];
 
-/** @returns {{tables: object[], glossary: object[], apis: object[], screens: object[], interfaces: object[], otherEnv: object[]}} */
+/** 方式設計の断片（pages/architecture.html）をそのまま読む */
+function readPage(dir, file) {
+  try {
+    return readFileSync(join(dir, "pages", file), "utf8");
+  } catch (error) {
+    throw new Error(`${file}: 読めません: ${error.message}`);
+  }
+}
+
+/** @returns {{tables: object[], glossary: object[], apis: object[], screens: object[], interfaces: object[], otherEnv: object[], architecture: string}} */
 export function loadDesign(dir) {
   const interfaces = readTop(join(dir, "data", "interfaces.yaml"), "interfaces.yaml", ["interfaces", "other_env"]);
   return {
@@ -35,5 +44,6 @@ export function loadDesign(dir) {
     screens: readTopList(dir, "screens.yaml", "screens"),
     interfaces: interfaces.interfaces,
     otherEnv: interfaces.other_env,
+    architecture: readPage(dir, "architecture.html"),
   };
 }
