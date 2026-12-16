@@ -82,15 +82,15 @@
 <tbody>
 <tr><th>動く場所</th><td>Vercel</td><td>PC。<code>npm run dev</code>（<code>next dev -H 127.0.0.1</code>）で動かす</td></tr>
 <tr><th>開き方</th><td>iPhone のホーム画面に置いた Web アプリ（PWA）か、PC の Chrome で Vercel の URL を開く</td><td>PC の Chrome で <code>127.0.0.1</code> のアドレスを開く</td></tr>
-<tr><th>認証</th><td>Vercel にログインしていないと開けない（Vercel の保護。要件 worktable-media-publish の NF-04。<a href="#auth">認証</a>に要確認あり）</td><td>なし。<code>127.0.0.1</code> でだけ待ち受けるので、PC 自身からしか開けない</td></tr>
+<tr><th>認証</th><td>Vercel にログインしていないと開けない（Vercel の保護。要件 worktable-media-publish の NF-04。効いていることを 2026-12-17 に本人が確認）</td><td>なし。<code>127.0.0.1</code> でだけ待ち受けるので、PC 自身からしか開けない</td></tr>
 <tr><th>できる操作</th><td>書く、話す、画像・動画の送信・表示・削除、ログを生成、Instagram に投稿</td><td>本番でできることに加えて、<a href="apis.html#POST--api-register-log">登録</a>と<a href="apis.html#POST--api-add-log-media">メディアを追加</a>（廃止予定）。サイトのリポジトリが同じ PC（<code>../mountain-book-dyeshop</code>）にあるため</td></tr>
 <tr><th>DB と R2</th><td colspan="2">同じ Neon の DB と、同じ R2 のバケット（公開側と仮置き）を使う。ローカルで試したことも本番のデータに残る（<a href="#open-01">open-01</a>）</td></tr>
 <tr><th>Cron</th><td><a href="interfaces.html#vercel-cron">Vercel の Cron</a> が毎日呼ぶ</td><td>呼ばれない</td></tr>
-<tr><th>環境変数の置き場所</th><td>Vercel の環境変数</td><td>要確認: ローカルの環境変数を置いているファイルの名前（Next.js が読む <code>.env</code> 系のファイル。設計書を作るときに、中身もファイルの一覧も見ていない）</td></tr>
+<tr><th>環境変数の置き場所</th><td>Vercel の環境変数</td><td>PC の <code>.env.local</code>（2026-12-17 に本人が確認。設計書には中身を書かない）</td></tr>
 </tbody>
 </table>
 <p>環境変数の名前と用途は <a href="interfaces.html">IF一覧</a>に書いてある（値は書かない）。</p>
-<p>画面には、本番かローカルかで出し分ける仕組みがない。そのため、本番を PC の Chrome で開くと「サイトに登録」まで進めるが、サイトのリポジトリがないので登録はエラーになる。</p>
+<p>画面には、本番かローカルかで出し分ける仕組みがない。そのため、本番を PC の Chrome で開くと「サイトに登録」まで進めるが、サイトのリポジトリがないので登録はエラーになる（<a href="#open-12">open-12</a>）。</p>
 </section>
 
 <section id="data-stores">
@@ -216,7 +216,7 @@
 <h2>認証</h2>
 <dl>
 <dt>画面と API（本番）</dt>
-<dd>Vercel にログインしていないと、画面もアップロードの入口も開けないようにする（Vercel の保護。要件 worktable-media-publish の NF-04）。Worktable のコードの中には、ログインの仕組みも、API ごとの認証もなく、Vercel の設定だけに頼っている。要確認: Vercel の保護が本番で効いているか（実装の報告書では、公開版での確認 AC-37 が未了）。</dd>
+<dd>Vercel にログインしていないと、画面もアップロードの入口も開けない（Vercel の保護。要件 worktable-media-publish の NF-04。効いていることを 2026-12-17 に本人が確認）。Worktable のコードの中には、ログインの仕組みも、API ごとの認証もなく、Vercel の設定だけに頼っている（<a href="#open-11">open-11</a>）。</dd>
 <dt>画面と API（ローカル）</dt>
 <dd><code>next dev -H 127.0.0.1</code> で動かし、PC 自身からだけ開ける。</dd>
 <dt>Cron</dt>
@@ -228,7 +228,7 @@
 <dt>鍵の置き場所</dt>
 <dd>外部サービスの鍵と DB の接続先は環境変数に置き、画面にもログにも出さない。画像・動画のエラーをログに書くときは、R2 の鍵、DB の接続先、URL を伏せる。ブラウザからの失敗の報告は、決まった値と数値だけを受け取る。名前の一覧は <a href="interfaces.html">IF一覧</a>。</dd>
 <dt>DB の接続</dt>
-<dd>要確認: 要件 worktable-instagram-token-refresh の R-14（本番の <code>DATABASE_URL</code> を、権限をしぼった DB のユーザーの接続先に差し替える）が済んでいるか。実装の報告書では未実装・未確認になっている。</dd>
+<dd>本番の <code>DATABASE_URL</code> は、権限をしぼった DB のユーザー（<code>worktable_app</code>）の接続先に差し替え済み（要件 worktable-instagram-token-refresh の R-14。2026-12-17 に本人が確認）。</dd>
 </dl>
 </section>
 
@@ -239,13 +239,13 @@
 <h3>画像・動画の削除の失敗</h3>
 <p><a href="apis.html#DELETE--api-media--id-">削除</a>は、R2 の画像本体・動画本体とサムネイルを先に消し、それから DB の行を消す。R2 で失敗したら、DB の行を残したまま失敗を返すので、もう一度消せる（もともとないファイルを消しても成功として扱う）。この順なので、R2 にファイルだけが残ることはない。テキストがなく、画像・動画もなくなったメッセージは、メッセージごと消す。送信中は削除できない。</p>
 <h3>送信途中のものの後片付け</h3>
-<p>送信の途中でアプリを閉じたり通信が切れたりすると、画像・動画の記録が「途中」のまま残る。1時間以上たった「途中」の記録は、次にアップロードを始めたときと、毎日 3:30（日本時間）の <a href="apis.html#GET--api-cron-cleanup-media">Cron</a> で、R2 のファイルと一緒に消す（1回に50件まで。消せなかった分は次に回す）。仮置きの画像は、仕上げが済むたびに消す。コードのコメントでは、消せなかったときも仮置きのバケットの設定で1日後に消えることになっている。要確認: 仮置きのバケットに、1日で消す設定が入っているか（R2 の設定はコードにない）。</p>
+<p>送信の途中でアプリを閉じたり通信が切れたりすると、画像・動画の記録が「途中」のまま残る。1時間以上たった「途中」の記録は、次にアップロードを始めたときと、毎日 3:30（日本時間）の <a href="apis.html#GET--api-cron-cleanup-media">Cron</a> で、R2 のファイルと一緒に消す（1回に50件まで。消せなかった分は次に回す）。仮置きの画像は、仕上げが済むたびに消す。消せなかったときも、仮置きのバケットの設定で1日後に消える（R2 の設定はコードにないが、入っていることを 2026-12-17 に本人が確認）。</p>
 <h3>登録の失敗</h3>
 <p>今の作りでは、<a href="apis.html#POST--api-register-log">登録</a>は記事ファイルを書いてから <code>index.ts</code> を書く。途中で失敗しても元に戻さず、Worktable に記録も残らない。失敗の文は画面に出る。もう一度登録すると、同じ slug のファイルがあるので上書きするかを聞かれ、上書きすれば <code>index.ts</code> も足りない分が書き足される。予定: 第2段で、途中で失敗したときに登録の前の状態に戻す（R-42）。</p>
 <h3>そのほか</h3>
 <ul>
 <li>「話す」で AI が返事をしないときは、画面に失敗の文を出す（DB には保存しない）。自分のメッセージは先に保存してある。</li>
-<li>Instagram に投稿は、同じログの投稿が処理中なら断る。投稿したかの記録は残していないので、もう一度押すと、もう一度投稿される。</li>
+<li>Instagram に投稿は、同じログの投稿が処理中なら断る。投稿したかの記録は残していないので、もう一度押すと、もう一度投稿される（二重に投稿できる）。やりたいことリストの「投稿済みの印」で扱う予定。</li>
 <li>Instagram のトークンの更新は、30日たっていなければ何もしない。更新したときと失敗したとき（トークンがないときも含む）は、<a href="interfaces.html#gmail">Gmail</a> で本人に知らせる。</li>
 </ul>
 </section>
@@ -263,5 +263,7 @@
 <li id="open-08">bigint の読み方。今は DB の bigint の番号が文字列で返り、画面で数に変換している。直すなら、影響を洗い出す。</li>
 <li id="open-09">GitHub の鍵を、個人のトークン（PAT）から GitHub App に移すか（<a href="interfaces.html#github-mcp">GitHub MCP</a>）。</li>
 <li id="open-10">AI を ChatGPT（<a href="interfaces.html#openai">OpenAI</a>）から Claude に替えるか（当分先）。</li>
+<li id="open-11">API ごとの認証がない。本番は Vercel の保護だけに頼っている（<a href="#auth">認証</a>）。API の側でも確かめるかは未定。</li>
+<li id="open-12">サイトへの登録を、本番からもできるようにするか。今はローカルだけで、本番の画面からも「サイトに登録」まで進めてしまう（サイトのリポジトリがないのでエラーになる。<a href="#environments">本番とローカルの違い</a>）。本人は「PC で立ち上げるのが面倒」なので、まずローカルの立ち上げを楽にする（やりたいことリスト）。本番からの登録（登録ボタンで GitHub にコミットする案）は、第2段の要件定義の最初に決める（R-24、R-42 の作りが変わるため）。</li>
 </ol>
 </section>

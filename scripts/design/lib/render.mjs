@@ -296,17 +296,23 @@ const TAB_SCRIPT = `<script>
   }
   document.body.classList.add("tabs-on");
   show(idOf(location.hash) || panels[0].id);
-  tabs.forEach(function (a) {
+  var nav = document.querySelector("nav.tabs");
+  // タブだけでなく、パネルの中の # のリンク（ER図のタブのテーブルの一覧など）も受け止める。
+  // ブラウザに任せると、隠れたパネルに飛ぼうとして、前のパネルのスクロール位置のまま切り替わるため
+  Array.prototype.slice.call(document.querySelectorAll("a[href^='#']")).forEach(function (a) {
+    var fromTab = tabs.indexOf(a) >= 0;
     a.addEventListener("click", function (event) {
       var id = idOf(a.getAttribute("href"));
       if (!id) return;
       event.preventDefault();
       if (location.hash !== "#" + id) history.pushState(null, "", "#" + id);
       show(id);
+      // タブ以外から切り替えたときは、タブの並びが見える位置に戻す
+      if (!fromTab && nav) nav.scrollIntoView();
     });
   });
   window.addEventListener("popstate", function () { show(idOf(location.hash) || panels[0].id); });
-  window.addEventListener("hashchange", function () { var id = idOf(location.hash); if (id) show(id); });
+  window.addEventListener("hashchange", function () { var id = idOf(location.hash); if (id) { show(id); if (nav) nav.scrollIntoView(); } });
 })();
 </script>`;
 
@@ -469,7 +475,8 @@ function renderScreensPage(design, generatedAt) {
   const rows = (design.screens ?? [])
     .map((screen) => {
       const used = apis.filter((api) => list(api.callers).includes(screen.id));
-      const from = screen.opens_from ? `<br><small>${link.screenLink(screen.opens_from, "") ?? escapeHtml(screen.opens_from)} から開く</small>` : "";
+      const openers = list(screen.opens_from).map((id) => link.screenLink(id, "") ?? escapeHtml(id));
+      const from = openers.length > 0 ? `<br><small>${openers.join("、")} から開く</small>` : "";
       return `<tr id="${escapeHtml(screen.id)}"${rowClass(screen)}>
 <th scope="row">${escapeHtml(screen.label)}${from}</th>
 <td>${prose(screen.description)}${notesHtml(screen)}</td>

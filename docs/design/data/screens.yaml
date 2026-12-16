@@ -14,28 +14,28 @@ screens:
     description: 「ログを生成」で AI が作ったログの中身を確かめて直し、サイトに登録する（画面では「ログ内容の確認・編集」）。今は画面で持つだけで、閉じると消える。
     mobile: 使えない（開くための「ログを生成」がスマホ幅では出ない）
     desktop: ログ種別、カテゴリ、slug、作成日、タイトル、カテゴリごとの項目を直す。「サイトに登録」で登録する（同じ slug があれば上書きするか聞く）。「破棄して閉じる」で閉じる。
-    opens_from: main
+    opens_from: [main]
 
   - id: session-media
     label: 画像・動画の一覧
     description: 開いているセッションの画像・動画を、サムネイルで並べる（画面では「写真 N」のボタンで開く）。
     mobile: 一覧を見て、タップで拡大表示を開く。
     desktop: 一覧を見て、クリックで拡大表示を開く。
-    opens_from: main
+    opens_from: [main]
 
   - id: media-viewer
     label: 画像・動画の拡大表示
-    description: 画像を拡大し、動画を再生する。開いたときだけ画像本体・動画本体を読み込む。メッセージの中のサムネイルか、画像・動画の一覧から開く。
+    description: 画像を拡大し、動画を再生する。開いたときだけ画像本体・動画本体を読み込む。メイン画面では、メッセージの中のサムネイルから開く。
     mobile: 拡大・再生して、消す（送信中は消せない）。
     desktop: 拡大・再生して、消す（送信中は消せない）。
-    opens_from: main
+    opens_from: [main, session-media]
 
   - id: todo-create
     label: TODO の追加
-    description: TODO（チケット）を1件追加する（画面では「チケットを追加」）。メイン画面でメッセージの「TODOを作成」を押すと、AI が作った案を入れて開く。TODO の画面からも開く。
+    description: TODO（チケット）を1件追加する（画面では「チケットを追加」）。メイン画面でメッセージの「TODOを作成」を押すと、AI が作った案を入れて開く。
     mobile: 題名と内容を直して登録する。
     desktop: 題名と内容を直して登録する。
-    opens_from: main
+    opens_from: [main, todos]
     status: deprecated
     deprecated_reason: TODO 機能は削除する予定（Claude 側に寄せる方向で検討中）
     notes:

@@ -161,7 +161,7 @@ function full() {
   const d = design();
   d.screens = [
     { id: "main", label: "メイン画面", description: "セッションを選んで書く", mobile: "書く", desktop: "書く、ログを生成" },
-    { id: "log-draft", label: "下書き", description: "x", mobile: "使えない", desktop: "直す", opens_from: "main" },
+    { id: "log-draft", label: "下書き", description: "x", mobile: "使えない", desktop: "直す", opens_from: ["main"] },
   ];
   d.interfaces = [
     { id: "openai", label: "OpenAI", direction: "outbound", method: "HTTPS の API", exchanges: "x", auth: "API キー", env: ["OPENAI_API_KEY"], down_impact: "話せない" },
@@ -380,4 +380,24 @@ test("loadDesign reads the architecture fragment", () => {
   writeNewEmpty(dir);
   writeFileSync(join(dir, "pages", "architecture.html"), "<section id=\"system\"></section>\n");
   assert.equal(loadDesign(dir).architecture, '<section id="system"></section>\n');
+});
+
+// ---- 手直し（2026-12-17）: どこから開くかを複数に ----
+
+test("opens_from accepts a list of screens", () => {
+  const d = full();
+  d.screens.push({ id: "viewer", label: "拡大表示", description: "x", mobile: "x", desktop: "x", opens_from: ["main", "log-draft"] });
+  assert.deepEqual(validateDesign(d), []);
+});
+
+test("rejects an unknown screen in opens_from", () => {
+  const d = full();
+  d.screens[1].opens_from = ["main", "nowhere"];
+  const errors = validateDesign(d);
+  assert.ok(errors.some((e) => e.startsWith("screens.yaml: screens[1]") && e.includes("nowhere")), errors.join("\n"));
+  for (const bad of ["main", [], ["main", "main"], [""]]) {
+    const b = full();
+    b.screens[1].opens_from = bad;
+    assert.ok(validateDesign(b).some((e) => e.startsWith("screens.yaml: screens[1]") && e.includes("opens_from")), JSON.stringify(bad));
+  }
 });
