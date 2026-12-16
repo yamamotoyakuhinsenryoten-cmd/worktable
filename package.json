@@ -10,7 +10,8 @@
     "test": "node --test",
     "e2e": "npm --prefix e2e test",
     "design:check": "node scripts/design/check.mjs",
-    "design:build": "node scripts/design/build.mjs"
+    "design:build": "node scripts/design/build.mjs",
+    "design:schema": "node --env-file=.env.local scripts/design/schema.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1146.0",

@@ -202,13 +202,26 @@ ER図と構成図はネットから Viz.js（Graphviz）を読み込んで描く
 
 ## DB 構造の取り直し
 
-1. `source/schema-queries.sql` の3本を Neon の SQL Editor で実行する（構造だけで、データは読まない）。
+```powershell
+npm run design:schema
+```
+
+`.env.local` の `DATABASE_URL` につなぎ、`source/schema-queries.sql` の3本（列、制約、インデックス。`public` だけ）を流して、`source/` の JSON 3つを書き直す。
+
+- 読むのは構造だけで、テーブルの中のデータは読まない。接続先の文字列や鍵は、画面にもログにも出さない。
+- 今の JSON にある行は並びを保ち、新しい行は同じテーブルの最後に足す。DB が変わっていなければ差分は出ない（「変わっていません」と出る）。
+- 今の接続ユーザーで列が読めないテーブルがあると、書き直さずに止まり、どのテーブルかが出る。
+- 書き直したら `npm run design:check` を流し、出た違いに合わせて `data/tables.yaml` を直す。マイグレーションを当てたら、このコマンドを流す。
+
+つながらないときは、手で取り直す。
+
+1. `source/schema-queries.sql` の3本を Neon の SQL Editor で実行する。
 2. 結果を JSON で保存し、`db-columns.json`、`db-constraints.json`、`db-indexes.json` を置き換える。
 3. `npm run design:check` を流し、出た違いに合わせて `data/tables.yaml` を直す。
 
 ## 改修でテーブルを変えたら
 
-migration と一緒に、`data/tables.yaml` と `source/` の JSON を直す（JSON は取り直す）。`npm run design:check` が通ることを確かめてからコミットする。
+migration と一緒に、`data/tables.yaml` と `source/` の JSON を直す（JSON は `npm run design:schema` で取り直す）。`npm run design:check` が通ることを確かめてからコミットする。
 
 ## 改修で API や環境変数を足したり消したりしたら
 
