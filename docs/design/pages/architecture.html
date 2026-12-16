@@ -1,0 +1,267 @@
+<!--
+  方式設計。ページの中身だけを書いた断片で、npm run design:build がページの枠で包む。
+  書き方の決まりは docs/design/README.md の「方式設計（pages/architecture.html）の書き方」。
+  現状（本番に入っている第1段まで）を書き、第2段で変わることは「予定」と書く。
+-->
+<section id="system">
+<h2>構成図</h2>
+<pre class="graphviz">digraph system {
+  graph [rankdir=LR, compound=true, fontname="sans-serif", fontsize=11, nodesep=0.35, ranksep=0.8];
+  node [shape=box, style="rounded,filled", fillcolor="#ffffff", fontname="sans-serif", fontsize=11];
+  edge [fontname="sans-serif", fontsize=9, color="#555555"];
+
+  subgraph cluster_devices {
+    label="使う端末"; style=dashed; color="#888888";
+    iphone [label="iPhone\n（ホーム画面の Web アプリ）"];
+    chrome [label="PC の Chrome"];
+  }
+
+  subgraph cluster_app {
+    label="Worktable（Next.js）"; style="rounded"; color="#2f6fb0";
+    prod [label="本番\n（Vercel）"];
+    local [label="ローカル\n（PC の next dev、127.0.0.1）"];
+  }
+
+  cron [label="Vercel の Cron"];
+  neon [label="Neon（Postgres）\nDB", shape=cylinder];
+
+  subgraph cluster_r2 {
+    label="Cloudflare R2"; style="rounded"; color="#888888";
+    r2pub [label="公開側\n（media/、logs/）", shape=cylinder];
+    r2stg [label="仮置き\n（tmp/）", shape=cylinder];
+  }
+
+  openai [label="OpenAI"];
+  github [label="GitHub MCP"];
+  instagram [label="Instagram"];
+  gmail [label="Gmail"];
+  drive [label="Google Drive\n（廃止予定）", style="rounded,dashed"];
+
+  subgraph cluster_site {
+    label="サイト（mountain-book-dyeshop）"; style="rounded"; color="#888888";
+    files [label="サイトの記事ファイル\n（PC のサイトのリポジトリ）"];
+    subgraph cluster_site_prod {
+      label="サイトの本番"; style="rounded,dashed";
+      siteapi [label="サイトのログ API"];
+    }
+  }
+
+  iphone -> prod;
+  chrome -> prod;
+  chrome -> local;
+  chrome -> r2stg [ltail=cluster_devices, label="画像・動画を\n署名付き URL で直接送る"];
+  chrome -> r2pub [ltail=cluster_devices, label="表示のために読む"];
+  cron -> prod [label="毎日 3:00・3:30\n（日本時間）"];
+
+  prod -> neon [ltail=cluster_app];
+  prod -> r2pub [ltail=cluster_app];
+  prod -> r2stg [ltail=cluster_app];
+  prod -> openai [ltail=cluster_app];
+  prod -> github [ltail=cluster_app];
+  prod -> siteapi [ltail=cluster_app, label="記事を読む"];
+  prod -> instagram [ltail=cluster_app, label="投稿、トークンの更新"];
+  prod -> gmail [label="トークンの更新の通知"];
+
+  local -> files [label="登録（ローカルだけ）"];
+  local -> drive [label="メディアを追加\n（ローカルだけ）", style=dashed];
+
+  files -> siteapi [lhead=cluster_site_prod, label="本人が push して\nデプロイ", style=dashed];
+  instagram -> r2pub [label="画像を読む", style=dotted];
+}</pre>
+<p>左が使う端末、真ん中が Worktable、右が外のサービス。Worktable の枠から出る線は、本番とローカルの両方から使うつながり。ローカルの箱から出る線（<a href="interfaces.html#site-files">サイトの記事ファイル</a>への登録と、<a href="interfaces.html#google-drive">Google Drive</a>）は、ローカルだけのつながり。</p>
+<p>本番とローカルは、同じ <a href="data.html#er">DB</a> と同じ <a href="interfaces.html#r2">Cloudflare R2</a> を使う。画像・動画の画像本体・動画本体は Worktable を通さず、ブラウザから R2 に直接送る。サイトの記事ファイルは PC に書くだけで、本番のサイトに出すには本人が push してデプロイする。</p>
+<p>箱の名前は <a href="interfaces.html">IF一覧</a>にそろえている。それぞれのつながりの認証と、止まったら何ができなくなるかは IF一覧に書いてある。</p>
+</section>
+
+<section id="environments">
+<h2>本番とローカルの違い</h2>
+<table>
+<thead>
+<tr><th>項目</th><th>本番</th><th>ローカル</th></tr>
+</thead>
+<tbody>
+<tr><th>動く場所</th><td>Vercel</td><td>PC。<code>npm run dev</code>（<code>next dev -H 127.0.0.1</code>）で動かす</td></tr>
+<tr><th>開き方</th><td>iPhone のホーム画面に置いた Web アプリ（PWA）か、PC の Chrome で Vercel の URL を開く</td><td>PC の Chrome で <code>127.0.0.1</code> のアドレスを開く</td></tr>
+<tr><th>認証</th><td>Vercel にログインしていないと開けない（Vercel の保護。要件 worktable-media-publish の NF-04。<a href="#auth">認証</a>に要確認あり）</td><td>なし。<code>127.0.0.1</code> でだけ待ち受けるので、PC 自身からしか開けない</td></tr>
+<tr><th>できる操作</th><td>書く、話す、画像・動画の送信・表示・削除、ログを生成、Instagram に投稿</td><td>本番でできることに加えて、<a href="apis.html#POST--api-register-log">登録</a>と<a href="apis.html#POST--api-add-log-media">メディアを追加</a>（廃止予定）。サイトのリポジトリが同じ PC（<code>../mountain-book-dyeshop</code>）にあるため</td></tr>
+<tr><th>DB と R2</th><td colspan="2">同じ Neon の DB と、同じ R2 のバケット（公開側と仮置き）を使う。ローカルで試したことも本番のデータに残る（<a href="#open-01">open-01</a>）</td></tr>
+<tr><th>Cron</th><td><a href="interfaces.html#vercel-cron">Vercel の Cron</a> が毎日呼ぶ</td><td>呼ばれない</td></tr>
+<tr><th>環境変数の置き場所</th><td>Vercel の環境変数</td><td>要確認: ローカルの環境変数を置いているファイルの名前（Next.js が読む <code>.env</code> 系のファイル。設計書を作るときに、中身もファイルの一覧も見ていない）</td></tr>
+</tbody>
+</table>
+<p>環境変数の名前と用途は <a href="interfaces.html">IF一覧</a>に書いてある（値は書かない）。</p>
+<p>画面には、本番かローカルかで出し分ける仕組みがない。そのため、本番を PC の Chrome で開くと「サイトに登録」まで進めるが、サイトのリポジトリがないので登録はエラーになる。</p>
+</section>
+
+<section id="data-stores">
+<h2>データの置き場所</h2>
+<dl>
+<dt>DB（Neon の Postgres）</dt>
+<dd>
+<p>文字と数字で持つものは、すべてここに置く。<a href="data.html#sessions">セッション</a>、<a href="data.html#messages">メッセージ</a>、<a href="data.html#message_media">画像・動画</a>（R2 に置いたファイルの名前と、送信の途中か済みかの状態）、<a href="data.html#category_contexts">カテゴリのコンテキスト</a>、<a href="data.html#todos">TODO</a>（廃止予定）、<a href="data.html#app_secrets">シークレット</a>（暗号化した値）。つながりは <a href="data.html#er">ER図</a>。</p>
+<p>予定: 第2段で、<a href="data.html#log_drafts">下書き</a>と<a href="data.html#log_registrations">登録履歴</a>が加わる。</p>
+</dd>
+<dt><a href="interfaces.html#r2">Cloudflare R2</a></dt>
+<dd>
+<p>公開側のバケット（<code>R2_BUCKET_NAME</code>）: <code>media/</code> に画像本体・動画本体とサムネイルを、推測されにくい名前（UUID）で置く。<code>logs/slug/</code> には、メディアを追加（廃止予定）で Google Drive から取った記事の画像・動画を置く。画面は公開側の URL（<code>NEXT_PUBLIC_MEDIA_BASE_URL</code>）から読む。</p>
+<p>仮置きのバケット（<code>R2_STAGING_BUCKET_NAME</code>）: <code>tmp/</code> に、変換する前の画像を置く。仕上げが済んだら消す。</p>
+</dd>
+<dt><a href="interfaces.html#site-files">サイトの記事ファイル</a></dt>
+<dd>
+<p>PC のサイトのリポジトリ（<code>../mountain-book-dyeshop</code>）の <code>data/logs/ログ種別/slug.ts</code> と、一覧の <code>data/logs/index.ts</code>。登録で書く。Worktable の DB には、何を登録したかの記録を残していない（予定: 第2段の<a href="data.html#log_registrations">登録履歴</a>）。</p>
+</dd>
+<dt>画面だけ</dt>
+<dd>
+<p>送る前の添付と、ログの<a href="screens.html#log-draft">下書き</a>は、画面が持つだけで保存しない。画面を閉じると消える。</p>
+</dd>
+</dl>
+</section>
+
+<section id="upload">
+<h2>画像・動画のアップロード</h2>
+<pre class="mermaid">sequenceDiagram
+  autonumber
+  participant UI as 画面（ブラウザ）
+  participant Start as アップロードを始める API
+  participant Done as アップロードを仕上げる API
+  participant DB as DB
+  participant Stg as R2 の仮置き
+  participant Pub as R2 の公開側
+  participant Fail as 失敗の報告の API
+  participant Cron as Vercel の Cron
+  Note over UI: 送信の番号と、画像・動画ごとの番号をブラウザで作る
+  Note over UI: 動画は、送る前に位置情報を消し、サムネイルを作る
+  loop 画像・動画を1個ずつ
+    UI->>Start: POST /api/media/uploads（番号、種類、大きさ、順番）
+    Start->>DB: 1時間以上前の送信途中のものを片づける
+    Start->>DB: 画像・動画を「途中」で記録する（同じ番号が済んでいれば、その結果を返す）
+    Start-->>UI: 署名付き URL（10分だけ使える）
+    alt 画像
+      UI->>Stg: 画像を置く（tmp/）
+    else 動画
+      UI->>Pub: 動画本体とサムネイルを置く（media/）
+    end
+    UI->>Done: POST /api/media/uploads/[id]/complete（送信の番号、セッション、テキスト）
+    alt 画像
+      Done->>Stg: 画像を読む
+      Done->>Done: JPEG に変換し（長辺2400px、位置情報などは付けない）、サムネイルを作る
+      Done->>Pub: 画像本体とサムネイルを置く（media/）
+      Done->>Stg: 仮置きを消す
+    else 動画
+      Done->>Pub: 位置情報が残っていないかを確かめる（残っていたら消して断る）
+    end
+    Done->>DB: 最初の1個のときだけ、セッション（なければ）とメッセージを作り、テキストも保存する
+    Done->>DB: 画像・動画を「済み」にして、メッセージにつなぐ
+    Done-->>UI: メッセージとセッション
+  end
+  opt ブラウザで失敗したとき
+    UI->>Fail: POST /api/media/failures（段階と理由だけ）
+  end
+  Cron->>DB: 毎日 3:30 に、1時間以上前の送信途中のものを片づける（R2 のファイルも消す）
+</pre>
+<p>画面は、送信のたびに<a href="glossary.html#送信">送信</a>の番号（<code>client_request_id</code>）を、画像・動画ごとに番号（<code>client_media_id</code>）を作り、1個ずつ、<a href="apis.html#POST--api-media-uploads">アップロードを始める API</a> と<a href="apis.html#POST--api-media-uploads--id--complete">アップロードを仕上げる API</a> を呼ぶ。画像本体・動画本体は Worktable を通さず、署名付き URL で R2 に直接置く（Vercel の関数が受け取れる大きさに上限があるため。要件 worktable-media-publish）。</p>
+<p>二重にならない仕組み:</p>
+<ul>
+<li>画像・動画の番号は DB で重ならないようにしてある。同じ番号で始め直すと、済んでいればその結果を返し、途中なら同じ記録を使って署名付き URL を作り直す。番号は同じでも送信の番号や種類、大きさが違えば断る。</li>
+<li>メッセージは送信の番号で1つだけ作る。最初に仕上がった1個がメッセージ（とテキスト）を作り、後の画像・動画は同じメッセージに加わる。</li>
+<li>全部失敗した送信を、テキスト、添付（個数と順番）、セッションを変えずに送り直すときだけ、同じ番号を使う（要件 R-46）。どれかを変えたら、番号を作り直して別の送信にする。</li>
+</ul>
+<p>位置情報: 画像は、仕上げで JPEG に変換するときにメタデータを付けない。動画は、ブラウザが送る前に位置情報を消し、仕上げで残っていないかを確かめる。サムネイルが作れなかった動画は送らない。</p>
+<p>失敗と後片付けは<a href="#failures">失敗と後片付け</a>に書く。</p>
+</section>
+
+<section id="registration">
+<h2>サイトへの登録</h2>
+<pre class="mermaid">sequenceDiagram
+  autonumber
+  actor Me as 本人
+  participant UI as 画面（ローカル、PC の Chrome）
+  participant Log as ログを生成する API
+  participant AI as OpenAI
+  participant Ses as セッションを直す API
+  participant Reg as 登録の API
+  participant Files as サイトの記事ファイル
+  participant Site as サイトの本番
+  participant Post as Instagram に投稿する API
+  participant IG as Instagram
+  Me->>UI: 「ログを生成」
+  UI->>Log: POST /api/log（メッセージ、ログ種別、slug）
+  Log->>AI: ログの下書きを作らせる
+  Log-->>UI: 下書き
+  UI->>Ses: PATCH /api/sessions/[id]（ログ生成済みにする）
+  Note over UI: 下書きの画面で直す（下書きは保存しない）
+  Me->>UI: 「サイトに登録」
+  UI->>Reg: POST /api/register-log（下書き）
+  Reg->>Files: data/logs/ログ種別/slug.ts を書き、index.ts に足す
+  opt 同じ slug のファイルがあるとき
+    Reg-->>UI: 断る（409）
+    UI->>Me: 上書きするかを聞く
+    UI->>Reg: 上書きで、もう一度
+  end
+  Reg-->>UI: 書いたファイル
+  opt メディアを追加（廃止予定）
+    UI->>Files: POST /api/add-log-media で、Google Drive の画像・動画を R2 に置き、media 欄に書き足す
+  end
+  Me->>Site: サイトのリポジトリで push し、デプロイする（Worktable の外）
+  Me->>UI: 「Instagram に投稿」
+  UI->>Post: POST /api/post-instagram（slug、ログ種別）
+  Post->>Site: サイトのログ API で記事を読む
+  Post->>IG: 画像の URL（R2 の公開側）を渡して投稿する
+</pre>
+<p>今の作り（第1段まで）。<a href="apis.html#POST--api-log">ログを生成</a>は AI に下書きを作らせるだけで、下書きは保存しない。<a href="apis.html#POST--api-register-log">登録</a>は、同じ PC にあるサイトのリポジトリにファイルを書くので、ローカルでだけできる。サイトに出すのは本人の push とデプロイで、Worktable はそこに関わらない。<a href="apis.html#POST--api-post-instagram">Instagram に投稿</a>は、デプロイされた記事をサイトのログ API で読むので、デプロイの後に行う。</p>
+<p>予定: 第2段で、下書きの保存（R-21）、登録履歴、手で直された記事ファイルの確認（R-33）、登録の途中で失敗したときの戻し（R-42）、slug の重複の防止（R-43）が加わり、メディアを追加はなくなる（R-31）。</p>
+</section>
+
+<section id="auth">
+<h2>認証</h2>
+<dl>
+<dt>画面と API（本番）</dt>
+<dd>Vercel にログインしていないと、画面もアップロードの入口も開けないようにする（Vercel の保護。要件 worktable-media-publish の NF-04）。Worktable のコードの中には、ログインの仕組みも、API ごとの認証もなく、Vercel の設定だけに頼っている。要確認: Vercel の保護が本番で効いているか（実装の報告書では、公開版での確認 AC-37 が未了）。</dd>
+<dt>画面と API（ローカル）</dt>
+<dd><code>next dev -H 127.0.0.1</code> で動かし、PC 自身からだけ開ける。</dd>
+<dt>Cron</dt>
+<dd><a href="interfaces.html#vercel-cron">Vercel の Cron</a> が呼ぶ2つの API（<a href="apis.html#GET--api-cron-refresh-instagram-token">トークンの更新</a>、<a href="apis.html#GET--api-cron-cleanup-media">後片付け</a>）は、<code>Authorization: Bearer</code> の合言葉が <code>CRON_SECRET</code> と一致しないと 401 で断る。</dd>
+<dt>署名付き URL</dt>
+<dd>R2 に画像・動画を置く URL は、サーバーが作り、10分だけ使える。種類（Content-Type）と大きさ（Content-Length）も署名に含めるので、決めたものしか置けない。R2 の公開側は、URL を知っていれば誰でも読める（Instagram が画像を読むため）。名前は推測されにくい UUID にし、サムネイルは本体と別の名前にしている。</dd>
+<dt>シークレットの暗号化</dt>
+<dd><a href="data.html#app_secrets">シークレット</a>（今は Instagram のアクセストークンだけ）は、<code>APP_ENCRYPTION_KEY</code> で暗号化（AES-256-GCM）して DB に置く。</dd>
+<dt>鍵の置き場所</dt>
+<dd>外部サービスの鍵と DB の接続先は環境変数に置き、画面にもログにも出さない。画像・動画のエラーをログに書くときは、R2 の鍵、DB の接続先、URL を伏せる。ブラウザからの失敗の報告は、決まった値と数値だけを受け取る。名前の一覧は <a href="interfaces.html">IF一覧</a>。</dd>
+<dt>DB の接続</dt>
+<dd>要確認: 要件 worktable-instagram-token-refresh の R-14（本番の <code>DATABASE_URL</code> を、権限をしぼった DB のユーザーの接続先に差し替える）が済んでいるか。実装の報告書では未実装・未確認になっている。</dd>
+</dl>
+</section>
+
+<section id="failures">
+<h2>失敗と後片付け</h2>
+<h3>送信の一部の失敗と再送</h3>
+<p>画像・動画は1個ずつ送り、失敗した分だけが理由つきで添付の一覧に残る。1個でも成功すれば、メッセージとテキストは保存済みになり、テキスト欄は空になる。残った分は「再送」で、同じ送信の番号のまま、そのメッセージに加える。全部失敗したときは、メッセージは作られず、テキストと添付が画面に残る（途中まで置いた画像・動画は、後片付けで消える）。そのまま送り直すと同じ送信として扱う（<a href="#upload">アップロード</a>の「二重にならない仕組み」）。</p>
+<h3>画像・動画の削除の失敗</h3>
+<p><a href="apis.html#DELETE--api-media--id-">削除</a>は、R2 の画像本体・動画本体とサムネイルを先に消し、それから DB の行を消す。R2 で失敗したら、DB の行を残したまま失敗を返すので、もう一度消せる（もともとないファイルを消しても成功として扱う）。この順なので、R2 にファイルだけが残ることはない。テキストがなく、画像・動画もなくなったメッセージは、メッセージごと消す。送信中は削除できない。</p>
+<h3>送信途中のものの後片付け</h3>
+<p>送信の途中でアプリを閉じたり通信が切れたりすると、画像・動画の記録が「途中」のまま残る。1時間以上たった「途中」の記録は、次にアップロードを始めたときと、毎日 3:30（日本時間）の <a href="apis.html#GET--api-cron-cleanup-media">Cron</a> で、R2 のファイルと一緒に消す（1回に50件まで。消せなかった分は次に回す）。仮置きの画像は、仕上げが済むたびに消す。コードのコメントでは、消せなかったときも仮置きのバケットの設定で1日後に消えることになっている。要確認: 仮置きのバケットに、1日で消す設定が入っているか（R2 の設定はコードにない）。</p>
+<h3>登録の失敗</h3>
+<p>今の作りでは、<a href="apis.html#POST--api-register-log">登録</a>は記事ファイルを書いてから <code>index.ts</code> を書く。途中で失敗しても元に戻さず、Worktable に記録も残らない。失敗の文は画面に出る。もう一度登録すると、同じ slug のファイルがあるので上書きするかを聞かれ、上書きすれば <code>index.ts</code> も足りない分が書き足される。予定: 第2段で、途中で失敗したときに登録の前の状態に戻す（R-42）。</p>
+<h3>そのほか</h3>
+<ul>
+<li>「話す」で AI が返事をしないときは、画面に失敗の文を出す（DB には保存しない）。自分のメッセージは先に保存してある。</li>
+<li>Instagram に投稿は、同じログの投稿が処理中なら断る。投稿したかの記録は残していないので、もう一度押すと、もう一度投稿される。</li>
+<li>Instagram のトークンの更新は、30日たっていなければ何もしない。更新したときと失敗したとき（トークンがないときも含む）は、<a href="interfaces.html#gmail">Gmail</a> で本人に知らせる。</li>
+</ul>
+</section>
+
+<section id="open-issues">
+<h2>未決事項</h2>
+<ol>
+<li id="open-01">テスト用の DB の分け方。今はローカルと本番が同じ DB と R2 を使うので、試した結果が本番のデータに残る。Neon のブランチにするか、別の DB にするか（<a href="#environments">本番とローカルの違い</a>）。</li>
+<li id="open-02">TODO の置き場所。今は <a href="data.html#todos">TODO</a> のテーブルと <a href="screens.html#todos">TODO の画面</a>があるが、廃止予定。Claude 側に寄せ、書き込みは Worktable から行う考え。MCP で Claude から読む案も含めて決める。</li>
+<li id="open-03">「話す」のチューニング。今は、おうむ返しのような返事になる（<a href="apis.html#POST--api-chat">話す</a>、<a href="interfaces.html#openai">OpenAI</a>）。</li>
+<li id="open-04">slug の重複を DB の側でも防ぐか。今は <a href="data.html#sessions">セッション</a>の slug に重複を禁じる制約がなく、未設定は空文字で表している。第2段の R-43（セッションと slug は1対1）に関わる。</li>
+<li id="open-05">送信中にアプリを閉じても、送信を続けられるようにするか。iPhone のホーム画面の Web アプリは、閉じると処理が止まる。続けるには、アプリの作り方から考え直す必要がある。今は、止まった分を後片付けで消す（<a href="#failures">失敗と後片付け</a>）。</li>
+<li id="open-06">速さ。まず、どこに時間がかかっているか（手元での変換、R2 への送信、サーバー側の変換など）を測る（<a href="#upload">アップロード</a>）。</li>
+<li id="open-07">送信中にテキスト欄を使えるようにするか。全部失敗した送信を同じ送信として送り直せるかの判定（R-46）が、テキストが変わっていないことを使っているので、それに関わる。</li>
+<li id="open-08">bigint の読み方。今は DB の bigint の番号が文字列で返り、画面で数に変換している。直すなら、影響を洗い出す。</li>
+<li id="open-09">GitHub の鍵を、個人のトークン（PAT）から GitHub App に移すか（<a href="interfaces.html#github-mcp">GitHub MCP</a>）。</li>
+<li id="open-10">AI を ChatGPT（<a href="interfaces.html#openai">OpenAI</a>）から Claude に替えるか（当分先）。</li>
+</ol>
+</section>

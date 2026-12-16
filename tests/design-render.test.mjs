@@ -87,8 +87,20 @@ function design() {
       { path: "/api/cron/cleanup", method: "GET", label: "片づけ", description: "x", callers: ["vercel-cron"], environment: "both", status: "current" },
       { path: "/api/add-log-media", method: "POST", label: "Drive から足す", description: "x", callers: ["log-draft"], environment: "both", interfaces: ["google-drive"], status: "deprecated", deprecated_reason: "R-31 で使わなくなる" },
     ],
+    architecture: ARCH,
   };
 }
+
+const ARCH_IDS = ["system", "environments", "data-stores", "upload", "registration", "auth", "failures", "open-issues"];
+const ARCH = ARCH_IDS.map((id) => {
+  const body = {
+    system: '<pre class="graphviz">digraph { "画面" -> "API" }</pre>',
+    upload: '<pre class="mermaid">sequenceDiagram\n  画面->>API: 送る</pre>',
+    registration: '<pre class="mermaid">sequenceDiagram\n  画面->>API: 登録</pre>',
+    "open-issues": '<ol>\n<li id="open-01">テスト用の DB</li>\n</ol>',
+  }[id] ?? '<p><a href="data.html#sessions">セッション</a></p>';
+  return `<section id="${id}">\n<h2>節 ${id}</h2>\n${body}\n</section>`;
+}).join("\n\n");
 
 const edgeLine = (dot, from, to) => dot.split("\n").find((l) => l.includes(`"${from}" -> "${to}"`));
 
@@ -163,8 +175,8 @@ function panel(html, id) {
   return html.slice(start, end);
 }
 
-test("renderPages makes the three files", () => {
-  assert.deepEqual(Object.keys(pages()).sort(), ["apis.html", "data.html", "glossary.html", "index.html", "interfaces.html", "screens.html"]);
+test("renderPages makes the seven files", () => {
+  assert.deepEqual(Object.keys(pages()).sort(), ["apis.html", "architecture.html", "data.html", "glossary.html", "index.html", "interfaces.html", "screens.html"]);
   for (const html of Object.values(pages())) {
     assert.match(html, /^<!DOCTYPE html>/);
     assert.match(html, /2026-12-14 10:00/);
@@ -179,15 +191,14 @@ test("index links to every page", () => {
   const item = (name) => items.find((i) => i.includes(name)) ?? "";
   assert.match(item("用語一覧"), /<\/a>.*\S/, "用語一覧のひと言の説明がない");
   assert.match(item("データ設計"), /<\/a>.*\S/, "データ設計のひと言の説明がない");
-  for (const [name, file] of [["API一覧", "apis.html"], ["画面一覧", "screens.html"], ["IF一覧", "interfaces.html"]]) {
+  for (const [name, file] of [["API一覧", "apis.html"], ["画面一覧", "screens.html"], ["IF一覧", "interfaces.html"], ["方式設計", "architecture.html"]]) {
     assert.match(item(name), new RegExp(`<a href="${file}">${name}</a>.*\\S`), name);
     assert.doesNotMatch(item(name), /未作成/, name);
   }
-  assert.match(item("方式設計"), /未作成（3回目で作る）/);
 });
 
 test("every page links back to index", () => {
-  for (const name of ["glossary.html", "data.html", "apis.html", "screens.html", "interfaces.html"]) {
+  for (const name of ["glossary.html", "data.html", "apis.html", "screens.html", "interfaces.html", "architecture.html"]) {
     assert.match(pages()[name], /<a href="index.html">/, name);
   }
 });
@@ -304,7 +315,7 @@ function row(html, id) {
 test("index links to the three list pages", () => {
   const index = pages()["index.html"];
   for (const file of ["apis.html", "screens.html", "interfaces.html"]) assert.match(index, new RegExp(`href="${file}"`));
-  assert.equal((index.match(/未作成/g) ?? []).length, 1);
+  assert.equal((index.match(/未作成/g) ?? []).length, 0);
 });
 
 test("api page has the agreed columns", () => {
@@ -382,4 +393,72 @@ test("escapes html on list pages", () => {
   assert.ok(!apis.includes("名前 <a> & slug"));
   assert.ok(ifs.includes("話せない &lt;b&gt;&amp;&lt;/b&gt;"));
   assert.ok(ifs.includes("DB の接続先 &lt;x&gt;"));
+});
+
+// ---- 3回目: 方式設計 ----
+
+const scriptsOf = (html) => [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map((m) => ({ attrs: m[1], body: m[2] }));
+const MERMAID = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+const VIZ = "https://cdn.jsdelivr.net/npm/@viz-js/viz@3.14.0/+esm";
+
+test("index links to the architecture page", () => {
+  const index = pages()["index.html"];
+  const item = [...index.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => m[1]).find((i) => i.includes("方式設計")) ?? "";
+  assert.match(item, /<a href="architecture.html">方式設計<\/a>.*\S/);
+  for (const [name, html] of Object.entries(pages())) assert.doesNotMatch(html, /未作成/, name);
+});
+
+test("every page links to the architecture page", () => {
+  for (const name of ["glossary.html", "data.html", "apis.html", "screens.html", "interfaces.html"]) {
+    const crumbs = /<p class="crumbs">([\s\S]*?)<\/p>/.exec(pages()[name]);
+    assert.ok(crumbs, name);
+    assert.match(crumbs[1], /<a href="architecture.html">方式設計<\/a>/, name);
+  }
+  const own = /<p class="crumbs">([\s\S]*?)<\/p>/.exec(pages()["architecture.html"])[1];
+  for (const file of ["glossary.html", "data.html", "apis.html", "screens.html", "interfaces.html"]) assert.match(own, new RegExp(`href="${file}"`));
+  assert.doesNotMatch(own, /href="architecture.html"/);
+});
+
+test("architecture page embeds the fragment with a table of contents", () => {
+  const html = pages()["architecture.html"];
+  assert.ok(html.includes(ARCH), "断片がそのまま入っていない");
+  const toc = /<nav class="toc"[^>]*>([\s\S]*?)<\/nav>/.exec(html);
+  assert.ok(toc, "目次がない");
+  assert.ok(html.indexOf(toc[0]) < html.indexOf(ARCH), "目次は断片より上");
+  assert.deepEqual([...toc[1].matchAll(/<a href="#([^"]+)">/g)].map((m) => m[1]), ARCH_IDS);
+  assert.match(html, /<title>方式設計 - Worktable 設計書<\/title>/);
+  assert.match(html, /docs\/design\/pages\/architecture\.html/);
+});
+
+test("diagram scripts fail independently", () => {
+  const html = pages()["architecture.html"];
+  const scripts = scriptsOf(html);
+  const viz = scripts.filter((s) => s.body.includes(VIZ));
+  const mermaid = scripts.filter((s) => s.body.includes(MERMAID));
+  assert.equal(viz.length, 1, "Graphviz のスクリプトは1つ");
+  assert.equal(mermaid.length, 1, "Mermaid のスクリプトは1つ");
+  for (const [s, own, other] of [[viz[0], "pre.graphviz", MERMAID], [mermaid[0], "pre.mermaid", VIZ]]) {
+    assert.match(s.attrs, /type="module"/);
+    assert.ok(s.body.includes(own), own);
+    assert.ok(!s.body.includes(other), "もう片方の図の部品を読まない");
+    assert.match(s.body, /\.catch\(/, "失敗を受け止める");
+  }
+  assert.match(mermaid[0].body, /startOnLoad:\s*false/);
+  assert.match(mermaid[0].body, /mermaid\.run\(/);
+  const visible = noScript(html);
+  assert.match(visible, /class="[^"]*graphviz-fallback-note[^"]*"[^>]*>図が出ないときは/);
+  assert.match(visible, /class="[^"]*mermaid-fallback-note[^"]*"[^>]*>図が出ないときは/);
+  assert.match(visible, /<pre class="graphviz">digraph/);
+  assert.match(visible, /<pre class="mermaid">sequenceDiagram/);
+});
+
+test("er page keeps working", () => {
+  const data = pages()["data.html"];
+  const viz = scriptsOf(data).filter((s) => s.body.includes(VIZ));
+  assert.equal(viz.length, 1);
+  assert.match(viz[0].attrs, /type="module"/);
+  assert.match(viz[0].body, /\.catch\(/);
+  assert.match(noScript(data), /<pre id="er-source" class="[^"]*\bgraphviz\b[^"]*">digraph /);
+  assert.match(noScript(data), /graphviz-fallback-note[^>]*>図が出ないときは/);
+  assert.ok(!scriptsOf(data).some((s) => s.body.includes(MERMAID)), "データ設計は Mermaid を読まない");
 });
