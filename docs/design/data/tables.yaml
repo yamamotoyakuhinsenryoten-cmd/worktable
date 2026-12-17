@@ -392,9 +392,11 @@ tables:
   - name: log_drafts
     label: 下書き
     status: planned
+    planned_for: worktable-media-publish
     description: 仮の名前。列は第2段の要件定義の後で決める。セッションごとに1つ、「登録」を押した時点の下書きの中身（slug を含む）と、記事に載せる画像・動画の選択と順番を残す（R-21、R-22、R-36）。
 
   - name: log_registrations
     label: 登録履歴
     status: planned
+    planned_for: worktable-media-publish
     description: 仮の名前。列は第2段の要件定義の後で決める。いつ、どのセッションを、どの slug でサイトに登録したかと、そのとき書いたファイルの中身を、登録のたびに残す。手直しの検出（R-33）、画像つきで登録したかの判断（R-34）、途中で失敗したときの戻し（R-42）、同じ slug の重複を防ぐ（R-43）に使う。

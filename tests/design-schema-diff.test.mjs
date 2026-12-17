@@ -106,3 +106,31 @@ test("reports constraint and index differences", () => {
   assert.ok(lines.some((l) => /todos_pkey/.test(l) && /インデックス/.test(l)));
   assert.ok(lines.some((l) => /todos_created_idx/.test(l)));
 });
+
+// ---- 予定（2026-12-17） ----
+
+function plannedTables() {
+  const t = tables();
+  t[0].columns.push({ name: "memo", type: "text", nullable: true, default: null, status: "planned", planned_for: "worktable-x" });
+  t[0].constraints.push({ name: "todos_memo_check", definition: "CHECK (memo <> '')", status: "planned", planned_for: "worktable-x" });
+  t[0].indexes.push({ name: "todos_memo_idx", definition: "CREATE INDEX todos_memo_idx ON public.todos USING btree (memo)", status: "planned", planned_for: "worktable-x" });
+  t.push({ name: "drafts", status: "planned", planned_for: "worktable-x", columns: [{ name: "id", type: "bigint", nullable: false, default: null }] });
+  return t;
+}
+
+test("planned items are skipped in db and code diff", () => {
+  assert.deepEqual(diffSchema(plannedTables(), db()), []);
+});
+
+test("planned item already in db or code fails", () => {
+  const d = db();
+  d.columns.push({ table_name: "todos", column_name: "memo", data_type: "text", is_nullable: "YES", column_default: null });
+  d.constraints.push({ table_name: "todos", conname: "todos_memo_check", definition: "CHECK ((memo <> ''::text))" });
+  d.indexes.push({ tablename: "todos", indexdef: "CREATE INDEX todos_memo_idx ON public.todos USING btree (memo)" });
+  d.columns.push({ table_name: "drafts", column_name: "id", data_type: "bigint", is_nullable: "NO", column_default: null });
+  const lines = diffSchema(plannedTables(), d);
+  for (const name of ["todos.memo", "todos_memo_check", "todos_memo_idx", "drafts"]) {
+    assert.ok(lines.some((l) => l.includes(name) && l.includes("予定のまま")), `${name}\n${lines.join("\n")}`);
+  }
+  assert.equal(lines.length, 4, lines.join("\n"));
+});

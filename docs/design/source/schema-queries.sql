@@ -1,5 +1,5 @@
--- DB 構造を取り直すための SQL（3本）。
--- Neon の SQL Editor で1本ずつ実行し、結果を JSON で保存して、このフォルダの3ファイルを置き換える。
+-- DB 構造を取り直すための SQL（3本）。npm run design:schema がこの3本をそのまま流す（並びを変えない）。
+-- つながらないときは、Neon の SQL Editor で1本ずつ実行し、結果を JSON で保存して、このフォルダの3ファイルを置き換える。
 --   1本目 → db-columns.json
 --   2本目 → db-constraints.json
 --   3本目 → db-indexes.json

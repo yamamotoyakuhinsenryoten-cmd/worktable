@@ -81,3 +81,30 @@ test("reports env missing from yaml and yaml-only env", () => {
   assert.ok(lines.some((l) => l.includes("DATABASE_URL") && l.includes("コードで使われていない")), lines.join("\n"));
   assert.equal(lines.length, 2, lines.join("\n"));
 });
+
+// ---- 予定（2026-12-17） ----
+
+function plannedDesign() {
+  const d = design();
+  d.apis.push({ path: "/api/drafts", method: "POST", status: "planned", planned_for: "worktable-x" });
+  d.interfaces[0].planned_env = ["OPENAI_ORG"];
+  d.interfaces.push({ id: "github-api", env: ["GITHUB_APP_KEY"], status: "planned", planned_for: "worktable-x" });
+  d.otherEnv.push({ name: "NEW_FLAG", purpose: "x", status: "planned", planned_for: "worktable-x" });
+  return d;
+}
+
+test("planned items are skipped in db and code diff", () => {
+  assert.deepEqual(diffCode(plannedDesign(), agreeing), []);
+});
+
+test("planned item already in db or code fails", () => {
+  const code = {
+    routes: [...agreeing.routes, { path: "/api/drafts", method: "POST" }],
+    envNames: [...agreeing.envNames, "OPENAI_ORG", "GITHUB_APP_KEY", "NEW_FLAG"],
+  };
+  const lines = diffCode(plannedDesign(), code);
+  for (const name of ["POST /api/drafts", "OPENAI_ORG", "GITHUB_APP_KEY", "NEW_FLAG"]) {
+    assert.ok(lines.some((l) => l.includes(name) && l.includes("予定のまま")), `${name}\n${lines.join("\n")}`);
+  }
+  assert.equal(lines.length, 4, lines.join("\n"));
+});
