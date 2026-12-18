@@ -71,6 +71,25 @@
 <p>左が使う端末、真ん中が Worktable、右が外のサービス。Worktable の枠から出る線は、本番とローカルの両方から使うつながり。ローカルの箱から出る線（<a href="interfaces.html#site-files">サイトの記事ファイル</a>への登録と、<a href="interfaces.html#google-drive">Google Drive</a>）は、ローカルだけのつながり。</p>
 <p>本番とローカルは、同じ <a href="data.html#er">DB</a> と同じ <a href="interfaces.html#r2">Cloudflare R2</a> を使う。画像・動画の画像本体・動画本体は Worktable を通さず、ブラウザから R2 に直接送る。サイトの記事ファイルは PC に書くだけで、本番のサイトに出すには本人が push してデプロイする。</p>
 <p>箱の名前は <a href="interfaces.html">IF一覧</a>にそろえている。それぞれのつながりの認証と、止まったら何ができなくなるかは IF一覧に書いてある。</p>
+<div class="planned" data-planned-for="worktable-media-publish-stage2">
+<p>予定: 第2段の登録のつながり（要件 worktable-media-publish-stage2）。本番とローカルのどちらからも、GitHub のサイトのリポジトリの登録先ブランチにコミットする。PC のフォルダには書かず、Google Drive は使わなくなる。main へのコミットでサイトが自動でデプロイされるので、本人の push は要らなくなる。</p>
+<pre class="graphviz">digraph registration_stage2 {
+  graph [rankdir=LR, fontname="sans-serif", fontsize=11, nodesep=0.35, ranksep=0.8];
+  node [shape=box, style="rounded,filled", fillcolor="#ffffff", fontname="sans-serif", fontsize=11];
+  edge [fontname="sans-serif", fontsize=9, color="#555555"];
+  app [label="Worktable\n（本番とローカル）"];
+  neon [label="Neon（Postgres）\n下書き、登録履歴", shape=cylinder];
+  openai [label="OpenAI"];
+  repo [label="GitHub のサイトのリポジトリ\n（登録先ブランチ。本番は main）"];
+  site [label="サイトの本番\n（Vercel）"];
+  pc [label="PC のサイトのリポジトリ", style="rounded,dashed"];
+  app -> neon [label="下書きと登録履歴を書く"];
+  app -> openai [label="下書きと系統の提案"];
+  app -> repo [label="data/logs を読む（系統の候補）\n記事ファイルと index.ts を1コミットで書く"];
+  repo -> site [label="main へのコミットで\n自動でデプロイ"];
+  repo -> pc [label="本人が pull", style=dashed];
+}</pre>
+</div>
 </section>
 
 <section id="environments">
@@ -83,14 +102,15 @@
 <tr><th>動く場所</th><td>Vercel</td><td>PC。<code>npm run dev</code>（<code>next dev -H 127.0.0.1</code>）で動かす</td></tr>
 <tr><th>開き方</th><td>iPhone のホーム画面に置いた Web アプリ（PWA）か、PC の Chrome で Vercel の URL を開く</td><td>PC の Chrome で <code>127.0.0.1</code> のアドレスを開く</td></tr>
 <tr><th>認証</th><td>Vercel にログインしていないと開けない（Vercel の保護。要件 worktable-media-publish の NF-04。効いていることを 2026-12-17 に本人が確認）</td><td>なし。<code>127.0.0.1</code> でだけ待ち受けるので、PC 自身からしか開けない</td></tr>
-<tr><th>できる操作</th><td>書く、話す、画像・動画の送信・表示・削除、ログを生成、Instagram に投稿</td><td>本番でできることに加えて、<a href="apis.html#POST--api-register-log">登録</a>と<a href="apis.html#POST--api-add-log-media">メディアを追加</a>（廃止予定）。サイトのリポジトリが同じ PC（<code>../mountain-book-dyeshop</code>）にあるため</td></tr>
+<tr><th>できる操作</th><td>書く、話す、画像・動画の送信・表示・削除、ログを生成、Instagram に投稿</td><td>本番でできることに加えて、<a href="apis.html#POST--api-register-log">登録</a>と<a href="apis.html#POST--api-add-log-media">メディアを追加</a>（廃止予定）。サイトのリポジトリが同じ PC（<code>../mountain-book-dyeshop</code>）にあるため。<ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、登録は本番とローカルの両方でできるようになり（GitHub へのコミット。要件 worktable-media-publish-stage2 の R-48）、メディアを追加はなくなる</ins></td></tr>
 <tr><th>DB と R2</th><td colspan="2">同じ Neon の DB と、同じ R2 のバケット（公開側と仮置き）を使う。ローカルで試したことも本番のデータに残る（<a href="#open-01">open-01</a>）</td></tr>
 <tr><th>Cron</th><td><a href="interfaces.html#vercel-cron">Vercel の Cron</a> が毎日呼ぶ</td><td>呼ばれない</td></tr>
+<tr><th>登録先ブランチ</th><td colspan="2"><ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 環境変数 <code>SITE_GITHUB_BRANCH</code> で決める。本番は <code>main</code>。テストはテスト用のブランチ（Worktable のプレビューのデプロイや、ローカルの環境変数で切り替える）にして、テストの記事をサイトの本番に出さない（NF-17）</ins></td></tr>
 <tr><th>環境変数の置き場所</th><td>Vercel の環境変数</td><td>PC の <code>.env.local</code>（2026-12-17 に本人が確認。設計書には中身を書かない）</td></tr>
 </tbody>
 </table>
 <p>環境変数の名前と用途は <a href="interfaces.html">IF一覧</a>に書いてある（値は書かない）。</p>
-<p>画面には、本番かローカルかで出し分ける仕組みがない。そのため、本番を PC の Chrome で開くと「サイトに登録」まで進めるが、サイトのリポジトリがないので登録はエラーになる（<a href="#open-12">open-12</a>）。</p>
+<p>画面には、本番かローカルかで出し分ける仕組みがない。そのため、本番を PC の Chrome で開くと「サイトに登録」まで進めるが、サイトのリポジトリがないので登録はエラーになる（<a href="#open-12">open-12</a>）。<ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、本番からも登録できるようになり、このエラーはなくなる。スマホ幅（768px 未満）では、今と同じく「ログを生成」も「下書きを開く」も出さない（R-35）。</ins></p>
 </section>
 
 <section id="data-stores">
@@ -99,7 +119,7 @@
 <dt>DB（Neon の Postgres）</dt>
 <dd>
 <p>文字と数字で持つものは、すべてここに置く。<a href="data.html#sessions">セッション</a>、<a href="data.html#messages">メッセージ</a>、<a href="data.html#message_media">画像・動画</a>（R2 に置いたファイルの名前と、送信の途中か済みかの状態）、<a href="data.html#category_contexts">カテゴリのコンテキスト</a>、<a href="data.html#todos">TODO</a>（廃止予定）、<a href="data.html#app_secrets">シークレット</a>（暗号化した値）。つながりは <a href="data.html#er">ER図</a>。</p>
-<p>予定: 第2段で、<a href="data.html#log_drafts">下書き</a>と<a href="data.html#log_registrations">登録履歴</a>が加わる。</p>
+<p><ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、<a href="data.html#log_drafts">下書き</a>（セッションごとに1つ、「登録」を押した時点の中身と画像・動画の選択）と<a href="data.html#log_registrations">登録履歴</a>（セッションごとに1つ、登録の状態と、最後に書いた記事ファイルの中身と画像・動画）が加わる。</ins></p>
 </dd>
 <dt><a href="interfaces.html#r2">Cloudflare R2</a></dt>
 <dd>
@@ -108,11 +128,11 @@
 </dd>
 <dt><a href="interfaces.html#site-files">サイトの記事ファイル</a></dt>
 <dd>
-<p>PC のサイトのリポジトリ（<code>../mountain-book-dyeshop</code>）の <code>data/logs/ログ種別/slug.ts</code> と、一覧の <code>data/logs/index.ts</code>。登録で書く。Worktable の DB には、何を登録したかの記録を残していない（予定: 第2段の<a href="data.html#log_registrations">登録履歴</a>）。</p>
+<p>PC のサイトのリポジトリ（<code>../mountain-book-dyeshop</code>）の <code>data/logs/ログ種別/slug.ts</code> と、一覧の <code>data/logs/index.ts</code>。登録で書く。Worktable の DB には、何を登録したかの記録を残していない。<ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、書く先が GitHub のサイトのリポジトリの登録先ブランチに変わり、PC のフォルダには書かなくなる（PC のリポジトリは本人が pull して合わせる）。何を登録したかは<a href="data.html#log_registrations">登録履歴</a>に残す。</ins></p>
 </dd>
 <dt>画面だけ</dt>
 <dd>
-<p>送る前の添付と、ログの<a href="screens.html#log-draft">下書き</a>は、画面が持つだけで保存しない。画面を閉じると消える。</p>
+<p>送る前の添付と、ログの<a href="screens.html#log-draft">下書き</a>は、画面が持つだけで保存しない。画面を閉じると消える。<ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、下書きは「登録」を押したときに DB に保存する。それより前の変更は、今と同じく画面だけが持つ（R-21）。</ins></p>
 </dd>
 </dl>
 </section>
@@ -209,7 +229,19 @@
   Post->>IG: 画像の URL（R2 の公開側）を渡して投稿する
 </pre>
 <p>今の作り（第1段まで）。<a href="apis.html#POST--api-log">ログを生成</a>は AI に下書きを作らせるだけで、下書きは保存しない。<a href="apis.html#POST--api-register-log">登録</a>は、同じ PC にあるサイトのリポジトリにファイルを書くので、ローカルでだけできる。サイトに出すのは本人の push とデプロイで、Worktable はそこに関わらない。<a href="apis.html#POST--api-post-instagram">Instagram に投稿</a>は、デプロイされた記事をサイトのログ API で読むので、デプロイの後に行う。</p>
-<p>予定: 第2段で、下書きの保存（R-21）、登録履歴、手で直された記事ファイルの確認（R-33）、登録の途中で失敗したときの戻し（R-42）、slug の重複の防止（R-43）が加わり、メディアを追加はなくなる（R-31）。</p>
+<div class="planned" data-planned-for="worktable-media-publish-stage2">
+<p>予定: 第2段の登録の流れ（要件 worktable-media-publish-stage2）。図は今の作りのままで、変わるところをここに書く。</p>
+<ol>
+<li>保存済みの下書きがあれば「下書きを開く」（<a href="apis.html#GET--api-sessions--id--draft">下書きを読む</a>。AI を使わない）。なければ「ログを生成」（<a href="apis.html#POST--api-log">ログを生成</a>）。slug がなくても生成でき、AI が系統を1つ提案する。テキストのあるメッセージがなければ AI を呼ばずに空の下書きを開く。</li>
+<li>下書き画面で、<a href="apis.html#GET--api-log-series">系統の候補</a>（登録先ブランチの data/logs から、次の番号つき）から slug を選ぶ。AI の提案が初めから選ばれている。記事に載せる画像・動画をタップした順に選ぶ。</li>
+<li>「登録」を押すと、まず<a href="apis.html#PUT--api-sessions--id--draft">下書きを保存</a>する。失敗したら登録しない。</li>
+<li><a href="apis.html#POST--api-register-log">登録</a>は、slug の重複（R-43）、手で直された記事（R-33）、media の置き換え（R-34）、上書き（R-32）を確かめ、要るときは確認を返す。確認でキャンセルしたらコミットしない（R-50）。</li>
+<li>登録履歴を途中（pending）にして、書く予定の記事ファイルと画像・動画を保存する。</li>
+<li>登録先ブランチに、記事ファイル（media に選んだ画像・動画を掲載順に書く）と index.ts を1つのコミットで書く。登録先ブランチが途中で進んでいたら、最新を読み直し、確かめもやり直して1回だけやり直す（R-49）。</li>
+<li>登録履歴を済み（done）にし、書いた記事ファイルの中身と画像・動画を残す。セッションの slug とログ種別は変えられなくなる（R-27）。</li>
+<li>main へのコミットで、サイトが自動でデプロイされる。本人の push は要らない。デプロイの後に Instagram に投稿する（今と同じ）。</li>
+</ol>
+</div>
 </section>
 
 <section id="auth">
@@ -227,6 +259,8 @@
 <dd><a href="data.html#app_secrets">シークレット</a>（今は Instagram のアクセストークンだけ）は、<code>APP_ENCRYPTION_KEY</code> で暗号化（AES-256-GCM）して DB に置く。</dd>
 <dt>鍵の置き場所</dt>
 <dd>外部サービスの鍵と DB の接続先は環境変数に置き、画面にもログにも出さない。画像・動画のエラーをログに書くときは、R2 の鍵、DB の接続先、URL を伏せる。ブラウザからの失敗の報告は、決まった値と数値だけを受け取る。名前の一覧は <a href="interfaces.html">IF一覧</a>。</dd>
+<dt>GitHub への書き込み</dt>
+<dd><ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段で、登録は GitHub のサイトのリポジトリにコミットする。トークンは mountain-book-dyeshop の中身の書き込みだけを許すものにし、環境変数 <code>SITE_GITHUB_TOKEN</code> に置いてサーバーだけが持つ。画面、ログ、ブラウザへの応答には出さない。読み取り専用の <code>GITHUB_MCP_TOKEN</code> とは分ける（NF-12）。本番から書けるようになるが、守りは今と同じ Vercel の保護だけにする（NF-13。<a href="#open-11">open-11</a>）。</ins></dd>
 <dt>DB の接続</dt>
 <dd>本番の <code>DATABASE_URL</code> は、権限をしぼった DB のユーザー（<code>worktable_app</code>）の接続先に差し替え済み（要件 worktable-instagram-token-refresh の R-14。2026-12-17 に本人が確認）。</dd>
 </dl>
@@ -241,7 +275,7 @@
 <h3>送信途中のものの後片付け</h3>
 <p>送信の途中でアプリを閉じたり通信が切れたりすると、画像・動画の記録が「途中」のまま残る。1時間以上たった「途中」の記録は、次にアップロードを始めたときと、毎日 3:30（日本時間）の <a href="apis.html#GET--api-cron-cleanup-media">Cron</a> で、R2 のファイルと一緒に消す（1回に50件まで。消せなかった分は次に回す）。仮置きの画像は、仕上げが済むたびに消す。消せなかったときも、仮置きのバケットの設定で1日後に消える（R2 の設定はコードにないが、入っていることを 2026-12-17 に本人が確認）。</p>
 <h3>登録の失敗</h3>
-<p>今の作りでは、<a href="apis.html#POST--api-register-log">登録</a>は記事ファイルを書いてから <code>index.ts</code> を書く。途中で失敗しても元に戻さず、Worktable に記録も残らない。失敗の文は画面に出る。もう一度登録すると、同じ slug のファイルがあるので上書きするかを聞かれ、上書きすれば <code>index.ts</code> も足りない分が書き足される。予定: 第2段で、途中で失敗したときに登録の前の状態に戻す（R-42）。</p>
+<p>今の作りでは、<a href="apis.html#POST--api-register-log">登録</a>は記事ファイルを書いてから <code>index.ts</code> を書く。途中で失敗しても元に戻さず、Worktable に記録も残らない。失敗の文は画面に出る。もう一度登録すると、同じ slug のファイルがあるので上書きするかを聞かれ、上書きすれば <code>index.ts</code> も足りない分が書き足される。<ins class="planned" data-planned-for="worktable-media-publish-stage2">予定: 第2段では、記事ファイルと index.ts を1つのコミットで書くので、片方だけ書けた状態は起きない。「登録」を押すと、まず下書きを保存する（失敗したら登録しない。R-40）。コミットの前に失敗したら、登録先ブランチも<a href="data.html#log_registrations">登録履歴</a>も登録前のまま。コミットの後で登録履歴の仕上げに失敗したら、コミットは取り消さない（デプロイが始まっているため）。登録履歴は途中のまま残り、書いた画像・動画は消せず、slug とログ種別も変えられない。「登録」を押し直すと、登録先ブランチの中身と照らし合わせて、新しいコミットを作らずに仕上げる（R-42）。登録先ブランチが途中で進んでいたら、1回だけやり直す（R-49）。GitHub が止まっているときは登録できないが、下書きは残る（R-36）。失敗は、操作と理由をサーバーのログに残し、GitHub のトークンは出さない（NF-14）。</ins></p>
 <h3>そのほか</h3>
 <ul>
 <li>「話す」で AI が返事をしないときは、画面に失敗の文を出す（DB には保存しない）。自分のメッセージは先に保存してある。</li>
@@ -256,14 +290,14 @@
 <li id="open-01">テスト用の DB の分け方。今はローカルと本番が同じ DB と R2 を使うので、試した結果が本番のデータに残る。Neon のブランチにするか、別の DB にするか（<a href="#environments">本番とローカルの違い</a>）。</li>
 <li id="open-02">TODO の置き場所。今は <a href="data.html#todos">TODO</a> のテーブルと <a href="screens.html#todos">TODO の画面</a>があるが、廃止予定。Claude 側に寄せ、書き込みは Worktable から行う考え。MCP で Claude から読む案も含めて決める。</li>
 <li id="open-03">「話す」のチューニング。今は、おうむ返しのような返事になる（<a href="apis.html#POST--api-chat">話す</a>、<a href="interfaces.html#openai">OpenAI</a>）。</li>
-<li id="open-04">slug の重複を DB の側でも防ぐか。今は <a href="data.html#sessions">セッション</a>の slug に重複を禁じる制約がなく、未設定は空文字で表している。第2段の R-43（セッションと slug は1対1）に関わる。</li>
+<li id="open-04">slug の重複を DB の側でも防ぐか。今は <a href="data.html#sessions">セッション</a>の slug に重複を禁じる制約がなく、未設定は空文字で表している。第2段の R-43（セッションと slug は1対1）に関わる。<ins class="planned" data-planned-for="worktable-media-publish-stage2">決定（2026-12-18、要件 worktable-media-publish-stage2）: <a href="data.html#log_registrations">登録履歴</a>の slug に一意の制約を置いて防ぐ。セッションの slug には置かない。</ins></li>
 <li id="open-05">送信中にアプリを閉じても、送信を続けられるようにするか。iPhone のホーム画面の Web アプリは、閉じると処理が止まる。続けるには、アプリの作り方から考え直す必要がある。今は、止まった分を後片付けで消す（<a href="#failures">失敗と後片付け</a>）。</li>
 <li id="open-06">速さ。まず、どこに時間がかかっているか（手元での変換、R2 への送信、サーバー側の変換など）を測る（<a href="#upload">アップロード</a>）。</li>
 <li id="open-07">送信中にテキスト欄を使えるようにするか。全部失敗した送信を同じ送信として送り直せるかの判定（R-46）が、テキストが変わっていないことを使っているので、それに関わる。</li>
 <li id="open-08">bigint の読み方。今は DB の bigint の番号が文字列で返り、画面で数に変換している。直すなら、影響を洗い出す。</li>
-<li id="open-09">GitHub の鍵を、個人のトークン（PAT）から GitHub App に移すか（<a href="interfaces.html#github-mcp">GitHub MCP</a>）。</li>
+<li id="open-09">GitHub の鍵を、個人のトークン（PAT）から GitHub App に移すか（<a href="interfaces.html#github-mcp">GitHub MCP</a>）。<ins class="planned" data-planned-for="worktable-media-publish-stage2">第2段で足す登録用の書き込みのトークン（<code>SITE_GITHUB_TOKEN</code>）も対象になる。</ins></li>
 <li id="open-10">AI を ChatGPT（<a href="interfaces.html#openai">OpenAI</a>）から Claude に替えるか（当分先）。</li>
 <li id="open-11">API ごとの認証がない。本番は Vercel の保護だけに頼っている（<a href="#auth">認証</a>）。API の側でも確かめるかは未定。</li>
-<li id="open-12">サイトへの登録を、本番からもできるようにするか。今はローカルだけで、本番の画面からも「サイトに登録」まで進めてしまう（サイトのリポジトリがないのでエラーになる。<a href="#environments">本番とローカルの違い</a>）。本人は「PC で立ち上げるのが面倒」なので、まずローカルの立ち上げを楽にする（やりたいことリスト）。本番からの登録（登録ボタンで GitHub にコミットする案）は、第2段の要件定義の最初に決める（R-24、R-42 の作りが変わるため）。</li>
+<li id="open-12">サイトへの登録を、本番からもできるようにするか。今はローカルだけで、本番の画面からも「サイトに登録」まで進めてしまう（サイトのリポジトリがないのでエラーになる。<a href="#environments">本番とローカルの違い</a>）。本人は「PC で立ち上げるのが面倒」なので、まずローカルの立ち上げを楽にする（やりたいことリスト）。本番からの登録（登録ボタンで GitHub にコミットする案）は、第2段の要件定義の最初に決める（R-24、R-42 の作りが変わるため）。<ins class="planned" data-planned-for="worktable-media-publish-stage2">決定（2026-12-18、要件 worktable-media-publish-stage2）: 本番とローカルのどちらからも、GitHub のサイトのリポジトリの main に直接コミットする。push は要らなくなる。</ins></li>
 </ol>
 </section>

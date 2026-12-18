@@ -51,6 +51,8 @@ tables:
         nullable: false
         default: "''::text"
         description: 記事の slug。決まっていなければ空文字。画面上部の欄（幅 1024px 以上で出る）で手入力し、「ログを生成」のときにセッションへ保存される。
+        planned_change: 手入力していなくてもログを生成でき、下書き画面で系統の候補から選んだ slug を「登録」で保存する（R-23〜R-25）。一度も保存していない下書きをキャンセルすると生成前の値に戻す（R-38）。登録を始めた後は変えられない（R-27、R-42）。重複を禁じる制約は、ここではなく登録履歴（log_registrations）に置く（R-43）。
+        planned_for: worktable-media-publish-stage2
     constraints:
       - name: sessions_pkey
         definition: PRIMARY KEY (id)
@@ -60,7 +62,7 @@ tables:
     notes:
       - 作る SQL が migrations にないため、構造の根拠は DB 構造の JSON だけ。
       - log_type の値は DB では確かめておらず、コード（app/api/sessions/ の API と lib/categories.ts）だけで確かめている。
-      - slug に重複を禁じる制約がなく、決まっていないことを空文字で表している。R-43（セッションと slug は1対1）を第2段で DB 側でも守るかは未決。
+      - slug に重複を禁じる制約がなく、決まっていないことを空文字で表している。R-43（セッションと slug は1対1）は、第2段で登録履歴（log_registrations）の slug の一意の制約で守る（要件 worktable-media-publish-stage2。open-04）。
       - セッションを消す処理は今のコードにない。メッセージ（messages）からの参照に ON DELETE の指定がない（NO ACTION）ので、メッセージのあるセッションを消そうとすると DB がエラーで止める。
 
   - name: messages
@@ -392,11 +394,142 @@ tables:
   - name: log_drafts
     label: 下書き
     status: planned
-    planned_for: worktable-media-publish
-    description: 仮の名前。列は第2段の要件定義の後で決める。セッションごとに1つ、「登録」を押した時点の下書きの中身（slug を含む）と、記事に載せる画像・動画の選択と順番を残す（R-21、R-22、R-36）。
+    planned_for: worktable-media-publish-stage2
+    description: セッションごとに1つ、「登録」を押した時点の下書きの中身（slug、ログ種別を含む）と、記事に載せる画像・動画の選択と順番を残す（R-21、R-22、R-36）。「登録」を押したときだけ書き、それより前の変更は画面だけが持つ。
+    columns:
+      - name: session_id
+        label: セッションの番号
+        type: bigint
+        nullable: false
+        default: null
+        description: 下書きのセッション。セッションごとに1つなので、これが主キー。
+      - name: draft
+        label: 下書きの中身
+        type: jsonb
+        nullable: false
+        default: null
+        description: 下書き画面の入力内容すべて（ログ種別、カテゴリ、slug、作成日、タイトル、カテゴリごとの項目など）。今の画面の下書き（logDraft）と同じ形。
+      - name: media_ids
+        label: 記事に載せる画像・動画
+        type: jsonb
+        nullable: false
+        default: "'[]'::jsonb"
+        description: 記事に載せる画像・動画（message_media の id）を、掲載順に並べた配列（R-28）。画像・動画を消すと、ここからも外す（R-18）。
+      - name: series_kind
+        label: 系統の区別
+        type: text
+        nullable: true
+        default: null
+        values: [existing, new]
+        description: 選んでいる slug が既存の系統（existing）か新しい系統（new）か（R-25）。slug が決まっていなければ空。
+      - name: saved_at
+        label: 保存した日時
+        type: timestamp with time zone
+        nullable: false
+        default: now()
+        description: 最後に「登録」を押して保存した日時。
+    constraints:
+      - name: log_drafts_pkey
+        definition: PRIMARY KEY (session_id)
+      - name: log_drafts_session_id_fkey
+        definition: FOREIGN KEY (session_id) REFERENCES sessions(id)
+      - name: log_drafts_series_kind_check
+        definition: CHECK ((series_kind = ANY (ARRAY['existing'::text, 'new'::text])))
+    notes:
+      - 列と制約の名前は予定。DB の定義（definition）の書き方は、migration を当てた後に design:schema で取り直して合わせる。
+      - 一度も保存していない下書きは行がない。キャンセル（R-38）で行は消さず、最後に保存した中身のまま残す。
 
   - name: log_registrations
     label: 登録履歴
     status: planned
-    planned_for: worktable-media-publish
-    description: 仮の名前。列は第2段の要件定義の後で決める。いつ、どのセッションを、どの slug でサイトに登録したかと、そのとき書いたファイルの中身を、登録のたびに残す。手直しの検出（R-33）、画像つきで登録したかの判断（R-34）、途中で失敗したときの戻し（R-42）、同じ slug の重複を防ぐ（R-43）に使う。
+    planned_for: worktable-media-publish-stage2
+    description: セッションごとに1つ、サイトへの登録の今の状態を残す。どの slug で、どこまで進んだか（途中・済み）、最後に成功した登録で書いた記事ファイルの中身と画像・動画。手直しの検出（R-33）、画像・動画つきで登録したかの判断（R-34）、記事に書いた画像・動画の削除の制限（R-20）、途中の失敗からの仕上げ（R-42）、slug の重複の防止（R-43）に使う。
+    columns:
+      - name: session_id
+        label: セッションの番号
+        type: bigint
+        nullable: false
+        default: null
+        description: 登録したセッション。セッションと slug は1対1なので、これが主キー。
+      - name: log_type
+        label: ログ種別
+        type: text
+        nullable: false
+        default: null
+        values: [work, experience, development]
+        description: 登録したログ種別。登録を始めた後は変えられない（R-27、R-42）。
+      - name: slug
+        label: slug
+        type: text
+        nullable: false
+        default: null
+        description: 登録した slug。ログ種別に関係なく、同じ slug は1つのセッションだけが持てる（R-43。サイトの URL が /logs/<slug> のため）。
+      - name: status
+        label: 状態
+        type: text
+        nullable: false
+        default: "'pending'::text"
+        values: [pending, done]
+        description: pending は登録の途中（コミットの前か、コミットの後で仕上げが済んでいない）、done は最後の登録が仕上がったもの（R-42）。
+      - name: pending_file
+        label: 書く予定の記事ファイル
+        type: text
+        nullable: true
+        default: null
+        description: 途中の登録で書く記事ファイルの中身。コミットの後に仕上げに失敗したとき、押し直しで登録先ブランチの中身と照らし合わせるのに使う（R-42）。仕上がると空になる。
+      - name: pending_media_ids
+        label: 書く予定の画像・動画
+        type: jsonb
+        nullable: true
+        default: null
+        description: 途中の登録で記事に書く画像・動画（message_media の id）。コミットの前に保存し、途中の間は削除できない（R-42）。仕上がると空になる。
+      - name: file_content
+        label: 書いた記事ファイル
+        type: text
+        nullable: true
+        default: null
+        description: 最後に仕上がった登録で書いた記事ファイルの中身。登録先ブランチの今のファイルと違えば、手で直されたとみなす（R-33）。一度も仕上がっていなければ空。
+      - name: media_ids
+        label: 記事に書いた画像・動画
+        type: jsonb
+        nullable: false
+        default: "'[]'::jsonb"
+        description: 最後に仕上がった登録で記事に書いた画像・動画（message_media の id）。ここにあるものは削除できない（R-20）。
+      - name: has_registered_media
+        label: 画像・動画つきで登録したか
+        type: boolean
+        nullable: false
+        default: "false"
+        description: 一度でも画像・動画つきで登録が仕上がったか（R-34）。
+      - name: commit_sha
+        label: コミット
+        type: text
+        nullable: true
+        default: null
+        description: 最後に仕上がった登録のコミット（GitHub のコミットの SHA）。
+      - name: registered_at
+        label: 登録した日時
+        type: timestamp with time zone
+        nullable: true
+        default: null
+        description: 最後に登録が仕上がった日時。一度も仕上がっていなければ空。
+      - name: updated_at
+        label: 更新した日時
+        type: timestamp with time zone
+        nullable: false
+        default: now()
+        description: 行を最後に書いた日時。
+    constraints:
+      - name: log_registrations_pkey
+        definition: PRIMARY KEY (session_id)
+      - name: log_registrations_session_id_fkey
+        definition: FOREIGN KEY (session_id) REFERENCES sessions(id)
+      - name: log_registrations_slug_key
+        definition: UNIQUE (slug)
+        description: 同じ slug を2つのセッションが登録できないようにする（R-43、open-04）。
+      - name: log_registrations_status_check
+        definition: CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text])))
+    notes:
+      - 列と制約の名前は予定。DB の定義（definition）の書き方は、migration を当てた後に design:schema で取り直して合わせる。
+      - 登録のたびの履歴は残さず、セッションごとの今の状態だけを持つ。要件（R-20、R-33、R-34、R-42、R-43）が使うのは最後の登録だけのため。いつ何を登録したかの履歴は、サイトのリポジトリのコミット履歴に残る。
+      - 第2段より前に登録した記事には行を作らない（NF-15）。その記事は Worktable で登録したことがない記事として扱い、初めて登録し直したときに行ができる。

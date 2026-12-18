@@ -9,6 +9,8 @@ interfaces:
     auth: API キー
     env: [OPENAI_API_KEY]
     down_impact: 「話す」で AI のメッセージが返らない。ログを生成できない。TODO の案が作れない（元のメッセージのテキストで TODO の追加が開く）。「書く」の送信と画像・動画の保存はできる。
+    planned_change: ログの下書きと一緒に、系統の提案（既存の系統のどれかか、新しい系統の英字の名前）を受け取る（R-23）。止まっていても、系統の候補の一覧から選ぶか手入力すれば登録できる（R-26）。
+    planned_for: worktable-media-publish-stage2
 
   - id: instagram
     label: Instagram
@@ -37,6 +39,9 @@ interfaces:
     exchanges: ログのファイル（data/logs/<ログ種別>/<slug>.ts）と、ログの一覧（data/logs/index.ts）。メディアを追加では、ログのファイルの media 欄を書き足す。
     auth: なし（同じ PC のフォルダに書く）
     down_impact: 登録とメディアを追加ができない（本番にはサイトのリポジトリがないので、どちらもローカルでだけできる）。push とデプロイは本人が行う。
+    planned_change: PC のフォルダへの書き込みから、GitHub のサイトのリポジトリ（mountain-book-dyeshop）の登録先ブランチへのコミットに変わる（HTTPS の GitHub API。記事ファイルと index.ts を1つのコミットで書く。R-48）。本番とローカルの両方から使い、PC のフォルダには書かない。認証は、mountain-book-dyeshop の中身の書き込みだけを許すトークン（NF-12）。登録先ブランチは本番では main で、main へのコミットでサイトが自動でデプロイされるので、push は要らなくなる。系統の候補を出すために、登録先ブランチの data/logs も読む（R-24）。止まっていると登録できないが、下書きは残る（R-36）。
+    planned_env: [SITE_GITHUB_TOKEN, SITE_GITHUB_BRANCH]
+    planned_for: worktable-media-publish-stage2
 
   - id: r2
     label: Cloudflare R2
@@ -76,6 +81,8 @@ interfaces:
     down_impact: メディアを追加ができない。
     status: deprecated
     deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
+    planned_change: 消す。credentials/ の鍵ファイルも使わなくなる（R-31）。
+    planned_for: worktable-media-publish-stage2
 
   - id: vercel-cron
     label: Vercel の Cron
