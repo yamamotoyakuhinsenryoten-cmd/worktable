@@ -3,7 +3,7 @@
 #   python scripts/writeback.py            … 書き戻す
 #   python scripts/writeback.py --dry-run  … 書く内容を表示するだけ
 #   python scripts/writeback.py --xlsx docs/systemtest/<slug>-st.xlsx --results test-results/results-stage2.json --commit <SHA>
-#     … 別の STケース（第2段など）に書き戻す。--commit は備考に書くコミット
+#     … 別の STケース（第2段など）に書き戻す。--commit は備考に書くコミット（例 "テストのコミット 1dfea64、アプリは 0f83c1f の build"）
 import json
 import re
 import subprocess
@@ -119,7 +119,7 @@ def main():
                 put_note(row, text)
             continue
         passed = all(s == "passed" for s in case["statuses"])
-        base = f"Playwright（PC の Chrome {version}、e2e/{spec_dir + '/' if spec_dir else ''}{case['file']}{'、コミット ' + commit if commit else ''}）で自動確認。"
+        base = f"Playwright（PC の Chrome {version}、e2e/{spec_dir + '/' if spec_dir else ''}{case['file']}{'、' + commit if commit else ''}）で自動確認。"
         if passed and case["partial"]:
             result, text = None, base + " ".join(case["partial"])
             summary["（一部・結果は空欄）"] += 1
