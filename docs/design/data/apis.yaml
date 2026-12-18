@@ -12,6 +12,8 @@ apis:
     interfaces: [google-drive, r2, site-files]
     status: deprecated
     deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
+    planned_change: 消す。「メディアを追加」のボタンもなくなる（R-31）。
+    planned_for: worktable-media-publish-stage2
     notes:
       - ログのファイルがサイトのリポジトリにないと断る（404）。同じログへの同時の追加も断る（409）。
 
@@ -57,6 +59,8 @@ apis:
     environment: both
     interfaces: [openai]
     status: current
+    planned_change: slug がなくても生成できる。AI に、既存の系統のどれかか、新しい系統の英字の名前を1つ提案させ、下書きと一緒に返す（焙煎は baisen に固定。手入力済みの slug はそのまま使う。R-23）。提案に失敗しても下書きは返す（R-26）。テキストのあるメッセージがなければ AI を呼ばずに空の下書きを返す（R-39）。下書きは保存しない（保存は「登録」のとき）。
+    planned_for: worktable-media-publish-stage2
 
   - path: /api/media/[id]
     method: DELETE
@@ -68,6 +72,8 @@ apis:
     writes: [message_media, messages, r2]
     interfaces: [r2]
     status: current
+    planned_change: 登録履歴（log_registrations）で、最後に仕上がった登録で記事に書いたもの（media_ids）と、途中の登録で書く予定のもの（pending_media_ids）は断る（R-20、R-42）。消したものは、下書き（log_drafts）の選択からも外す（R-18）。reads に log_registrations、writes に log_drafts が加わる。
+    planned_for: worktable-media-publish-stage2
 
   - path: /api/media/failures
     method: POST
@@ -130,6 +136,8 @@ apis:
     writes: [site-files]
     interfaces: [site-files]
     status: current
+    planned_change: 「登録」を押した時点の下書きを先に保存し（R-21、R-40）、PC のフォルダではなく、GitHub のサイトのリポジトリの登録先ブランチに、記事ファイルと index.ts を1つのコミットで書く（R-48）。本番とローカルの両方で使える（environment が both に）。記事の media に選んだ画像・動画を掲載順に書く（R-30、R-34）。手で直された記事の確認（R-33）、slug の重複の防止（R-43）、確認でキャンセルしたらコミットしない（R-50）。登録履歴を、コミットの前に途中（pending）で書き、コミットの後に済み（done）にする。コミットの後で仕上げに失敗したら取り消さず、押し直しで仕上げる（R-42）。登録先ブランチが途中で進んでいたら、確かめをやり直して1回だけやり直す（R-49）。reads・writes に log_drafts、log_registrations、message_media が加わる。
+    planned_for: worktable-media-publish-stage2
 
   - path: /api/sessions
     method: GET
@@ -157,6 +165,8 @@ apis:
     environment: both
     writes: [sessions]
     status: current
+    planned_change: 登録を始めた後（登録履歴があるセッション）は、slug とログ種別の変更を断る（R-27、R-42）。reads に log_registrations が加わる。
+    planned_for: worktable-media-publish-stage2
 
   - path: /api/sessions/[id]/messages
     method: GET
@@ -166,6 +176,38 @@ apis:
     environment: both
     reads: [messages, message_media]
     status: current
+
+  - path: /api/sessions/[id]/draft
+    method: GET
+    label: 下書きを読む
+    description: セッションの保存済みの下書き（中身と、記事に載せる画像・動画の選択と順番）を返す。なければ「ない」と返す。「下書きを開く」で使い、AI は呼ばない（R-22）。登録履歴の状態（途中・済み）も返し、画面が slug とログ種別を変えられないようにする（R-27、R-42）。
+    callers: [main, log-draft]
+    environment: both
+    reads: [log_drafts, log_registrations]
+    status: planned
+    planned_for: worktable-media-publish-stage2
+
+  - path: /api/sessions/[id]/draft
+    method: PUT
+    label: 下書きを保存
+    description: 「登録」を押した時点の下書きの中身と、画像・動画の選択と順番を保存する（R-21）。セッションの slug とログ種別も合わせて保存する。登録を始めた後に slug やログ種別を変えようとしたら断る（R-27）。
+    callers: [log-draft]
+    environment: both
+    reads: [log_registrations]
+    writes: [log_drafts, sessions]
+    status: planned
+    planned_for: worktable-media-publish-stage2
+
+  - path: /api/log-series
+    method: GET
+    label: 系統の候補
+    description: ログ種別とカテゴリを受け取り、登録先ブランチの data/logs の全種別を読んで、同じログ種別の系統を、同じカテゴリのものから先に、次の番号つき（例 aroha-003）で返す（R-24、R-25）。カテゴリが「テスト」の記事の系統は返さない。新しい系統の名前を受け取ったときは、既にある系統名なら既存の系統として次の番号を、なければ001を返す。
+    callers: [log-draft]
+    environment: both
+    reads: [site-files]
+    interfaces: [site-files]
+    status: planned
+    planned_for: worktable-media-publish-stage2
 
   - path: /api/todos
     method: GET

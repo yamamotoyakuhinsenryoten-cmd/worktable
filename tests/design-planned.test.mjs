@@ -30,9 +30,9 @@ test("done flag fails when items for the slug remain", () => {
 test("check --done exits 1 and lists what remains", async () => {
   const { spawnSync } = await import("node:child_process");
   const run = (...args) => spawnSync(process.execPath, ["scripts/design/check.mjs", ...args], { encoding: "utf8" });
-  const remaining = run("--done", "worktable-media-publish");
+  const remaining = run("--done", "worktable-media-publish-stage2");
   assert.equal(remaining.status, 1, remaining.stdout + remaining.stderr);
-  assert.match(remaining.stderr, /予定（worktable-media-publish）が残っている: tables\.yaml: テーブル log_drafts/);
+  assert.match(remaining.stderr, /予定（worktable-media-publish-stage2）が残っている: tables\.yaml: テーブル log_drafts/);
   const clean = run("--done", "worktable-nothing-left");
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /worktable-nothing-left の予定と変更予定は残っていません/);
