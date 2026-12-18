@@ -42,7 +42,9 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
  * @example
  * const repo = siteRepoFromEnv(); // => { branch: "main", readLogs, commitFiles }
  */
-export function siteRepoFromEnv(env: Record<string, string | undefined> = process.env): SiteRepo {
+export function siteRepoFromEnv(
+  env: Record<string, string | undefined> = { SITE_GITHUB_TOKEN: process.env.SITE_GITHUB_TOKEN, SITE_GITHUB_BRANCH: process.env.SITE_GITHUB_BRANCH },
+): SiteRepo {
   const token = env.SITE_GITHUB_TOKEN?.trim();
   const branch = env.SITE_GITHUB_BRANCH?.trim();
   if (!token) throw new SiteRepoError("サイトのリポジトリに書き込むための設定（SITE_GITHUB_TOKEN）がありません", "config");

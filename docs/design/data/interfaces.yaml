@@ -5,12 +5,10 @@ interfaces:
     label: OpenAI
     direction: outbound
     method: HTTPS の API（openai のライブラリで Responses API を呼ぶ）
-    exchanges: メッセージのテキスト、カテゴリのコンテキスト、参照したログ、GitHub から読んだ中身を渡し、AI のメッセージ、カテゴリの判定、ログの下書き、TODO の案を受け取る。
+    exchanges: メッセージのテキスト、カテゴリのコンテキスト、参照したログ、GitHub から読んだ中身、既存の系統名を渡し、AI のメッセージ、カテゴリの判定、ログの下書きと系統の提案（既存の系統のどれかか、新しい系統の英字の名前。R-23）、TODO の案を受け取る。
     auth: API キー
     env: [OPENAI_API_KEY]
-    down_impact: 「話す」で AI のメッセージが返らない。ログを生成できない。TODO の案が作れない（元のメッセージのテキストで TODO の追加が開く）。「書く」の送信と画像・動画の保存はできる。
-    planned_change: ログの下書きと一緒に、系統の提案（既存の系統のどれかか、新しい系統の英字の名前）を受け取る（R-23）。止まっていても、系統の候補の一覧から選ぶか手入力すれば登録できる（R-26）。
-    planned_for: worktable-media-publish-stage2
+    down_impact: 「話す」で AI のメッセージが返らない。ログを生成できない（保存済みの下書きは「下書きを開く」で開け、系統の候補から選ぶか手入力すれば登録できる。R-26）。TODO の案が作れない（元のメッセージのテキストで TODO の追加が開く）。「書く」の送信と画像・動画の保存はできる。
 
   - id: instagram
     label: Instagram
@@ -18,10 +16,10 @@ interfaces:
     method: HTTPS の API（Instagram Graph API）
     exchanges: 記事のタイトルと画像の URL を渡して Instagram に投稿する。アクセストークンを新しいものに取り替える。
     auth: アクセストークン。シークレット（app_secrets）に暗号化して置き、毎日の Cron で、30日たったものを更新する。
-    env: [INSTAGRAM_ACCESS_TOKEN]
+    env: []
     down_impact: Instagram投稿ができない。トークンの更新が失敗し、Gmail で失敗の通知が届く。
     notes:
-      - 今のコードでは INSTAGRAM_ACCESS_TOKEN を、メディアを追加（/api/add-log-media）のエラー文から値を隠すためだけに使う。トークンそのものはシークレットから読む。要件（worktable-instagram-token-refresh の R-13）では、初回投入の後に Vercel から消すことになっている。
+      - トークンはシークレットから読む。INSTAGRAM_ACCESS_TOKEN は、メディアを追加をなくしたため、アプリのコードでは使わない。初回投入のスクリプト（scripts/init-instagram-token.ts）だけが読む（要件 worktable-instagram-token-refresh の R-13 では、初回投入の後に Vercel から消す）。
 
   - id: site-api
     label: サイトのログ API
@@ -35,19 +33,20 @@ interfaces:
   - id: site-files
     label: サイトの記事ファイル
     direction: outbound
-    method: ファイルの直接書き込み（PC で worktable と同じ場所に置いたサイトのリポジトリ ../mountain-book-dyeshop の data/logs/）
-    exchanges: ログのファイル（data/logs/<ログ種別>/<slug>.ts）と、ログの一覧（data/logs/index.ts）。メディアを追加では、ログのファイルの media 欄を書き足す。
-    auth: なし（同じ PC のフォルダに書く）
-    down_impact: 登録とメディアを追加ができない（本番にはサイトのリポジトリがないので、どちらもローカルでだけできる）。push とデプロイは本人が行う。
-    planned_change: PC のフォルダへの書き込みから、GitHub のサイトのリポジトリ（mountain-book-dyeshop）の登録先ブランチへのコミットに変わる（HTTPS の GitHub API。記事ファイルと index.ts を1つのコミットで書く。R-48）。本番とローカルの両方から使い、PC のフォルダには書かない。認証は、mountain-book-dyeshop の中身の書き込みだけを許すトークン（NF-12）。登録先ブランチは本番では main で、main へのコミットでサイトが自動でデプロイされるので、push は要らなくなる。系統の候補を出すために、登録先ブランチの data/logs も読む（R-24）。止まっていると登録できないが、下書きは残る（R-36）。
-    planned_env: [SITE_GITHUB_TOKEN, SITE_GITHUB_BRANCH]
-    planned_for: worktable-media-publish-stage2
+    method: HTTPS の GitHub API。サイトのリポジトリ（mountain-book-dyeshop）の登録先ブランチを、GraphQL でまとめて読み、Git の API（tree と commit を作り、ブランチを強制せずに進める）で書く。
+    exchanges: 記事ファイル（data/logs/<ログ種別>/<slug>.ts）とログの一覧（data/logs/index.ts）を、1つのコミットで書く（R-48）。系統の候補と番号、系統の提案のために、登録先ブランチの data/logs の全種別を読む（R-24）。
+    auth: mountain-book-dyeshop の中身の書き込みだけを許すトークン（fine-grained。NF-12）。画面、ログ、応答、エラーメッセージには出さない。
+    env: [SITE_GITHUB_TOKEN, SITE_GITHUB_BRANCH]
+    down_impact: 登録と系統の候補が使えない（下書きは残る。R-36）。ログの生成は、系統の提案なしでできる。
+    notes:
+      - 登録先ブランチ（SITE_GITHUB_BRANCH）は、本番では main。main へのコミットでサイトが自動でデプロイされるので、push は要らない。テストではテスト用のブランチにする（NF-17）。空のときは main を使わず、エラーにする。
+      - PC のサイトのリポジトリ（../mountain-book-dyeshop）には書かない。登録の後は、本人が pull しないと PC のほうは古いまま。
 
   - id: r2
     label: Cloudflare R2
     direction: outbound
     method: S3 互換の API。アップロードは、サーバーが作った署名つき URL に、ブラウザから直接送る。表示は公開側の URL から読む。
-    exchanges: 画像・動画の画像本体・動画本体とサムネイル（公開側の media/）、変換前の画像（仮置き側の tmp/）、メディアを追加で Google Drive から取った記事の画像・動画（公開側の logs/<slug>/）。
+    exchanges: 画像・動画の画像本体・動画本体とサムネイル（公開側の media/）、変換前の画像（仮置き側の tmp/）、第2段より前にメディアを追加で Google Drive から取った記事の画像・動画（公開側の logs/<slug>/。今は読むだけ）。
     auth: アクセスキー
     env: [R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, R2_STAGING_BUCKET_NAME, NEXT_PUBLIC_MEDIA_BASE_URL]
     down_impact: 画像・動画を送れない、表示できない、消せない。テキストだけの送信はできる。
@@ -71,18 +70,6 @@ interfaces:
     auth: Gmail のアプリパスワード
     env: [GMAIL_USER, GMAIL_APP_PASSWORD]
     down_impact: 更新の通知が届かない（トークンの更新そのものは続く）。
-
-  - id: google-drive
-    label: Google Drive
-    direction: outbound
-    method: HTTPS の API（Google Drive API、読み取り専用）
-    exchanges: slug と同じ名前のフォルダにある画像・動画を読み、R2 に置く（メディアを追加）。
-    auth: サービスアカウントの鍵ファイル（credentials/ の JSON。環境変数は使わない）
-    down_impact: メディアを追加ができない。
-    status: deprecated
-    deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
-    planned_change: 消す。credentials/ の鍵ファイルも使わなくなる（R-31）。
-    planned_for: worktable-media-publish-stage2
 
   - id: vercel-cron
     label: Vercel の Cron
