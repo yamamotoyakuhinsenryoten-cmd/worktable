@@ -26,3 +26,6 @@ CREATE TABLE IF NOT EXISTS log_registrations (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT log_registrations_slug_key UNIQUE (slug)
 );
+
+-- The app connects as worktable_app (not the owner). Run this file as the owner, then let the app use the new tables.
+GRANT SELECT, INSERT, UPDATE, DELETE ON log_drafts, log_registrations TO worktable_app;
