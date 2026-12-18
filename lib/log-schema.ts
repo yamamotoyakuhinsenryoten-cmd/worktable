@@ -66,3 +66,26 @@ export function validateLogDraft(value: unknown): value is LogDraft {
   if (draft.type === "experience") return details(draft.details) && strings(draft.insights);
   return typeof draft.purpose === "string" && typeof draft.policy === "string" && strings(draft.steps) && Array.isArray(draft.execution) && draft.execution.every(x => x && typeof x.title === "string" && typeof x.body === "string") && typeof draft.result === "string" && strings(draft.next);
 }
+
+/**
+ * 保存・登録する下書きの形を確かめ、問題があれば画面に出す言葉を返す。
+ *
+ * 1. 下書きの形とカテゴリを確かめる
+ * 2. slug が空でなければ、半角英小文字・数字とハイフンだけかを確かめる（requireSlug なら空も断る）
+ * 3. カテゴリごとの項目が、定義どおりの順でそろっているかを確かめる
+ *
+ * @example
+ * checkDraft(draft, { requireSlug: true }); // => null（問題なし）
+ */
+export function checkDraft(draft: unknown, { requireSlug }: { requireSlug: boolean }): string | null {
+  if (!validateLogDraft(draft)) return "ログの入力値が不正です";
+  const slug = draft.slug;
+  if (requireSlug && slug === "") return "slug を選んでください";
+  if (slug !== "" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return "slugは半角英小文字・数字とハイフンのみ使用できます";
+  if (draft.type !== "development") {
+    const fields = CATEGORY_FIELDS[draft.type][draft.category];
+    const supplied = draft.details ?? [];
+    if (fields.length !== supplied.length || fields.some(({ label }, i) => supplied[i]?.label !== label || typeof supplied[i]?.value !== "string")) return "カテゴリに対応した詳細項目をすべて入力してください";
+  }
+  return null;
+}

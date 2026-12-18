@@ -360,6 +360,14 @@ export async function deleteMedia(id: number) {
   const row = rows[0];
   if (!row) return { deleted: true, messageId: null, messageDeleted: false };
 
+  // 記事に書いたもの、書く予定のもの（登録の途中）は消さない
+  const used = await sql`
+    SELECT 1 FROM log_registrations
+    WHERE media_ids @> ${JSON.stringify([id])}::jsonb OR pending_media_ids @> ${JSON.stringify([id])}::jsonb
+    LIMIT 1
+  `;
+  if (used.length > 0) throw new MediaError("記事に載せている写真・動画は削除できません。記事の選択から外して登録し直すと削除できます", 409);
+
   // 保存先のファイルを先に消す（失敗したら一覧に残す）。もともとないファイルも成功として扱われる
   try {
     await deleteR2Object("public", row.object_key);
@@ -379,6 +387,12 @@ export async function deleteMedia(id: number) {
         AND btrim(m.content) = ''
         AND NOT EXISTS (SELECT 1 FROM message_media mm WHERE mm.message_id = m.id AND mm.id <> ${id})
       RETURNING m.id
+    ), removed_from_drafts AS (
+      -- 下書きの選択からも外す
+      UPDATE log_drafts
+      SET media_ids = (SELECT COALESCE(jsonb_agg(v), '[]'::jsonb) FROM jsonb_array_elements(media_ids) v WHERE v <> to_jsonb(${id}::bigint))
+      WHERE media_ids @> ${JSON.stringify([id])}::jsonb
+      RETURNING session_id
     )
     SELECT (SELECT message_id FROM deleted) AS message_id, (SELECT count(*) FROM removed_message) AS removed
   `;
