@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
+import { assertSessionUnlocked, DraftError } from "@/lib/log-store";
 
 type RouteContext = {
   params: Promise<{
@@ -39,6 +40,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "不正なlogTypeです" }, { status: 400 });
     }
 
+    // 登録を始めた後は、slug とログ種別を変えない
+    await assertSessionUnlocked(sessionId, { slug, logType });
+
     const sessions = await sql`
       UPDATE sessions
       SET
@@ -69,6 +73,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       session: sessions[0],
     });
   } catch (error) {
+    if (error instanceof DraftError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     console.error("Session PATCH error:", error);
 
     return NextResponse.json(

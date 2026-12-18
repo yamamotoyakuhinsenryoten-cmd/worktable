@@ -5,6 +5,8 @@ type BuildLogPromptArgs = {
   logType: LogType;
   slug: string;
   conversation: string;
+  /** slug が手入力されていないときに、AI が選べる既存の系統名（同じログ種別のもの） */
+  seriesNames?: string[];
 };
 
 const workPrompt = String.raw`
@@ -637,6 +639,7 @@ export function buildLogPrompt({
   logType,
   slug,
   conversation,
+  seriesNames = [],
 }: BuildLogPromptArgs) {
   const prompts: Record<LogType, string> = {
     work: workPrompt,
@@ -645,7 +648,7 @@ export function buildLogPrompt({
   };
 
   const legacyGuidance = prompts[logType]
-    .replaceAll("{{slug}}", slug)
+    .replaceAll("{{slug}}", slug || "（アプリ側で決める）")
     .replaceAll("{{logType}}", logType)
     .replace(
       "出力はコードブロック内のみにしてください。",
@@ -660,13 +663,18 @@ export function buildLogPrompt({
       ? '{"slug":"string","type":"experience","createdAt":"YYYY-MM-DD","title":"string","category":"定義済みカテゴリ","details":[{"label":"string","value":"string"}],"insights":["string"],"related":[]}'
       : '{"slug":"string","type":"development","createdAt":"YYYY-MM-DD","title":"string","category":"定義済みカテゴリ","purpose":"string","policy":"string","steps":["string"],"execution":[{"title":"string","body":"string"}],"result":"string","next":["string"],"related":[]}';
 
+  // slug が手入力されていなければ、系統だけを1つ提案させる（番号はアプリ側で付ける）
+  const seriesRule = slug
+    ? ""
+    : `\n- 追加で "series" キーに、この記録の系統名を1つだけ入れる。次の既存の系統に合うものがあればその名前をそのまま使い、なければ新しい系統名を半角英小文字・数字とハイフンで作る（番号は付けない。例: aroha、covertcoffee、defect-beans-ai）。\n  既存の系統: ${seriesNames.length > 0 ? seriesNames.join("、") : "なし"}`;
+
   return `${legacyGuidance}
 
 ## 最終出力ルール（上記のTypeScript・コードブロック指示やサンプルより優先）
 
 - 出力は有効なJSONオブジェクト1つだけ。TypeScript、コードフェンス、前後の説明は禁止。
 - 以下のキーをすべて含め、指定したJSON型にする。情報がない文字列は空文字、配列は空配列。
-- slugは「${slug}」、typeは「${logType}」、createdAtは今日の日付（YYYY-MM-DD）。
+- slugは「${slug}」、typeは「${logType}」、createdAtは今日の日付（YYYY-MM-DD）。${seriesRule}
 - sourceとmediaはアプリ側で固定・別工程設定するので含めない。
 - categoryとdetailsは次の定義に従い、選択したカテゴリに属するdetailsを全件、定義順で出力する。不明なvalueは空文字。
 ${fields}

@@ -32,7 +32,7 @@ function VideoIcon() {
   return <svg aria-hidden="true" viewBox="0 0 24 24" className="h-6 w-6" fill="currentColor"><path d="M8 5.5v13l11-6.5z" /></svg>;
 }
 
-function Thumb({ src, kind, alt }: { src: string | null; kind: MediaKind; alt: string }) {
+export function Thumb({ src, kind, alt }: { src: string | null; kind: MediaKind; alt: string }) {
   const [broken, setBroken] = useState(false);
   return (
     <span className="relative flex h-full w-full items-center justify-center overflow-hidden bg-zinc-200 text-zinc-600">
