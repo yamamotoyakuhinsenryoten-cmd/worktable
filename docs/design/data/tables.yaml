@@ -50,9 +50,7 @@ tables:
         type: text
         nullable: false
         default: "''::text"
-        description: 記事の slug。決まっていなければ空文字。画面上部の欄（幅 1024px 以上で出る）で手入力し、「ログを生成」のときにセッションへ保存される。
-        planned_change: 手入力していなくてもログを生成でき、下書き画面で系統の候補から選んだ slug を「登録」で保存する（R-23〜R-25）。一度も保存していない下書きをキャンセルすると生成前の値に戻す（R-38）。登録を始めた後は変えられない（R-27、R-42）。重複を禁じる制約は、ここではなく登録履歴（log_registrations）に置く（R-43）。
-        planned_for: worktable-media-publish-stage2
+        description: 記事の slug。決まっていなければ空文字。画面上部の欄（幅 1024px 以上で出る）で手入力するか、下書き画面で系統の候補から選び、「登録」で下書きを保存するときにセッションへ保存される（R-23〜R-25）。「ログを生成」では保存しないので、一度も保存していない下書きをキャンセルすると、画面の値も保存されていた値に戻る（R-38）。登録を始めた後は変えられない（R-27、R-42）。重複を禁じる制約は、ここではなく登録履歴（log_registrations）に置く（R-43）。
     constraints:
       - name: sessions_pkey
         definition: PRIMARY KEY (id)
@@ -393,8 +391,8 @@ tables:
 
   - name: log_drafts
     label: 下書き
-    status: planned
-    planned_for: worktable-media-publish-stage2
+    status: current
+    created_by: migrations/008_create_log_drafts_and_registrations.sql
     description: セッションごとに1つ、「登録」を押した時点の下書きの中身（slug、ログ種別を含む）と、記事に載せる画像・動画の選択と順番を残す（R-21、R-22、R-36）。「登録」を押したときだけ書き、それより前の変更は画面だけが持つ。
     columns:
       - name: session_id
@@ -435,14 +433,16 @@ tables:
         definition: FOREIGN KEY (session_id) REFERENCES sessions(id)
       - name: log_drafts_series_kind_check
         definition: CHECK ((series_kind = ANY (ARRAY['existing'::text, 'new'::text])))
+    indexes:
+      - name: log_drafts_pkey
+        definition: CREATE UNIQUE INDEX log_drafts_pkey ON public.log_drafts USING btree (session_id)
     notes:
-      - 列と制約の名前は予定。DB の定義（definition）の書き方は、migration を当てた後に design:schema で取り直して合わせる。
       - 一度も保存していない下書きは行がない。キャンセル（R-38）で行は消さず、最後に保存した中身のまま残す。
 
   - name: log_registrations
     label: 登録履歴
-    status: planned
-    planned_for: worktable-media-publish-stage2
+    status: current
+    created_by: migrations/008_create_log_drafts_and_registrations.sql
     description: セッションごとに1つ、サイトへの登録の今の状態を残す。どの slug で、どこまで進んだか（途中・済み）、最後に成功した登録で書いた記事ファイルの中身と画像・動画。手直しの検出（R-33）、画像・動画つきで登録したかの判断（R-34）、記事に書いた画像・動画の削除の制限（R-20）、途中の失敗からの仕上げ（R-42）、slug の重複の防止（R-43）に使う。
     columns:
       - name: session_id
@@ -529,7 +529,11 @@ tables:
         description: 同じ slug を2つのセッションが登録できないようにする（R-43、open-04）。
       - name: log_registrations_status_check
         definition: CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text])))
+    indexes:
+      - name: log_registrations_pkey
+        definition: CREATE UNIQUE INDEX log_registrations_pkey ON public.log_registrations USING btree (session_id)
+      - name: log_registrations_slug_key
+        definition: CREATE UNIQUE INDEX log_registrations_slug_key ON public.log_registrations USING btree (slug)
     notes:
-      - 列と制約の名前は予定。DB の定義（definition）の書き方は、migration を当てた後に design:schema で取り直して合わせる。
       - 登録のたびの履歴は残さず、セッションごとの今の状態だけを持つ。要件（R-20、R-33、R-34、R-42、R-43）が使うのは最後の登録だけのため。いつ何を登録したかの履歴は、サイトのリポジトリのコミット履歴に残る。
       - 第2段より前に登録した記事には行を作らない（NF-15）。その記事は Worktable で登録したことがない記事として扱い、初めて登録し直したときに行ができる。

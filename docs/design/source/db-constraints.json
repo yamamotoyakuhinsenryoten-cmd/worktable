@@ -202,4 +202,76 @@
   "table_name": "message_media",
   "conname": "message_media_thumb_key_key",
   "definition": "UNIQUE (thumb_key)"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_draft_not_null",
+  "definition": "NOT NULL draft"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_media_ids_not_null",
+  "definition": "NOT NULL media_ids"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_pkey",
+  "definition": "PRIMARY KEY (session_id)"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_saved_at_not_null",
+  "definition": "NOT NULL saved_at"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_series_kind_check",
+  "definition": "CHECK ((series_kind = ANY (ARRAY['existing'::text, 'new'::text])))"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_session_id_fkey",
+  "definition": "FOREIGN KEY (session_id) REFERENCES sessions(id)"
+}, {
+  "table_name": "log_drafts",
+  "conname": "log_drafts_session_id_not_null",
+  "definition": "NOT NULL session_id"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_has_registered_media_not_null",
+  "definition": "NOT NULL has_registered_media"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_log_type_not_null",
+  "definition": "NOT NULL log_type"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_media_ids_not_null",
+  "definition": "NOT NULL media_ids"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_pkey",
+  "definition": "PRIMARY KEY (session_id)"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_session_id_fkey",
+  "definition": "FOREIGN KEY (session_id) REFERENCES sessions(id)"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_session_id_not_null",
+  "definition": "NOT NULL session_id"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_slug_key",
+  "definition": "UNIQUE (slug)"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_slug_not_null",
+  "definition": "NOT NULL slug"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_status_check",
+  "definition": "CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text])))"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_status_not_null",
+  "definition": "NOT NULL status"
+}, {
+  "table_name": "log_registrations",
+  "conname": "log_registrations_updated_at_not_null",
+  "definition": "NOT NULL updated_at"
 }]

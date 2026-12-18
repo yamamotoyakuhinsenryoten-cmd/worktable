@@ -37,4 +37,13 @@
 }, {
   "tablename": "todos",
   "indexdef": "CREATE UNIQUE INDEX todos_pkey ON public.todos USING btree (id)"
+}, {
+  "tablename": "log_drafts",
+  "indexdef": "CREATE UNIQUE INDEX log_drafts_pkey ON public.log_drafts USING btree (session_id)"
+}, {
+  "tablename": "log_registrations",
+  "indexdef": "CREATE UNIQUE INDEX log_registrations_pkey ON public.log_registrations USING btree (session_id)"
+}, {
+  "tablename": "log_registrations",
+  "indexdef": "CREATE UNIQUE INDEX log_registrations_slug_key ON public.log_registrations USING btree (slug)"
 }]
