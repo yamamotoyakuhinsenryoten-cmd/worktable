@@ -29,7 +29,8 @@ export function SeriesPicker({ logType, category, slug, seriesKind, suggestion, 
   seriesKind: SeriesKind | null;
   suggestion: string | null;
   locked: boolean;
-  onSelect: (slug: string, kind: SeriesKind) => void;
+  /** auto は、AI の提案を自動で当てたとき（本人の操作ではない） */
+  onSelect: (slug: string, kind: SeriesKind, auto?: boolean) => void;
 }) {
   // 読み終えた候補（どの条件で読んだものかを key で持つ。今の条件と違えば読み込み中）
   const [loaded, setLoaded] = useState<{ key: string; candidates: Candidate[]; error: string }>({ key: "", candidates: [], error: "" });
@@ -64,7 +65,7 @@ export function SeriesPicker({ logType, category, slug, seriesKind, suggestion, 
         if (applySuggestion) {
           appliedSuggestionRef.current = suggestion;
           const resolved = data.resolved as Resolved | null;
-          if (resolved && slugRef.current === "") onSelectRef.current(resolved.slug, resolved.kind);
+          if (resolved && slugRef.current === "") onSelectRef.current(resolved.slug, resolved.kind, true);
         }
       })
       .catch(error => {

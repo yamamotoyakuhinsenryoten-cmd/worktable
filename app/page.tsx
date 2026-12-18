@@ -6,7 +6,7 @@ import TodoCreateDialog from "@/app/todos/todo-create-dialog";
 import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
 import { MediaPicker, SeriesPicker, type SeriesKind } from "@/app/components/log-draft";
 import type { RegistrationConfirmation } from "@/lib/log-article";
-import { confirmationMessage, draftFingerprint } from "@/lib/log-draft-ui";
+import { confirmationMessage, draftFingerprint, withAutoSelectedSlug } from "@/lib/log-draft-ui";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
 import { planSend, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
 import { selectAttachments } from "@/lib/media-limits";
@@ -1668,7 +1668,7 @@ export default function Home() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="text-sm font-medium">ログ種別<select value={logDraft.type} disabled={isRegistrationLocked} onChange={e => changeDraftType(e.target.value as LogType)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2 disabled:bg-zinc-100">{(["work", "experience", "development"] as const).map(type => <option key={type}>{type}</option>)}</select></label>
                 <label className="text-sm font-medium">カテゴリ<select value={logDraft.category} onChange={e => changeDraftCategory(e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2">{LOG_CATEGORIES[logDraft.type].map(category => <option key={category}>{category}</option>)}</select></label>
-                <div className="sm:col-span-2"><SeriesPicker logType={logDraft.type} category={logDraft.category} slug={logDraft.slug} seriesKind={draftSeriesKind} suggestion={draftSuggestion} locked={isRegistrationLocked} onSelect={(slug, kind) => { updateDraft("slug", slug); setDraftSeriesKind(kind); }} /></div>
+                <div className="sm:col-span-2"><SeriesPicker logType={logDraft.type} category={logDraft.category} slug={logDraft.slug} seriesKind={draftSeriesKind} suggestion={draftSuggestion} locked={isRegistrationLocked} onSelect={(slug, kind, auto) => { updateDraft("slug", slug); setDraftSeriesKind(kind); if (auto) setDraftBaseline(baseline => withAutoSelectedSlug(baseline, slug, kind)); }} /></div>
                 <label className="text-sm font-medium">作成日<input type="date" value={logDraft.createdAt} onChange={e => updateDraft("createdAt", e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" /></label>
                 <label className="text-sm font-medium sm:col-span-2">タイトル<input value={logDraft.title} onChange={e => updateDraft("title", e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" /></label>
               </div>

@@ -35,50 +35,79 @@ export function mediaSrc(objectKey: string): string {
  * 下書きから記事ファイル（TypeScript）の中身を作る。
  *
  * 1. 下書きに media と source を足す（media は選んだ順、caption は空）
- * 2. 今の media を残す場合は、media の部分だけ今のファイルのものに差し替える
+ * 2. 今の media を残す場合は、media に目印を入れて文字にしてから、目印を今の media の配列に置き換える
  *
  * @example
  * buildArticleFile(draft, { mode: "write", items: [{ type: "image", src: "/media/a.jpg" }] }); // => 'import type { Log } from "../types";\n\nexport const aroha003 = {…} satisfies Log;\n'
  */
 export function buildArticleFile(draft: LogDraft, plan: MediaPlan): string {
-  const media = plan.mode === "write" ? plan.items.map(item => ({ ...item, caption: "" })) : [];
+  // 下書きの文章と重ならない目印（文章の中の「media: [」を media 欄と見誤らないため）
+  const marker = `__worktable_media_${Math.random().toString(36).slice(2)}_${Date.now()}__`;
+  const media = plan.mode === "write" ? plan.items.map(item => ({ ...item, caption: "" })) : marker;
   const value = { ...draft, media, source: SOURCE };
   const typeName = draft.type === "development" ? "DevelopmentLog" : "Log";
   const code = `import type { ${typeName} } from "../types";\n\nexport const ${exportNameOf(draft.slug)} = ${JSON.stringify(value, null, 2)} satisfies ${typeName};\n`;
   if (plan.mode === "write") return code;
-  const range = findMediaArray(code);
-  if (!range) throw new ArticleError("記事ファイルの media が見つかりません");
-  return `${code.slice(0, range.start)}${plan.literal}${code.slice(range.end)}`;
+  const quoted = JSON.stringify(marker);
+  if (code.split(quoted).length !== 2) throw new ArticleError("記事ファイルの media を書けませんでした");
+  return code.replace(quoted, () => plan.literal);
 }
 
 /**
- * ファイルの中の `media: [ … ]` の配列の位置を探す。
+ * ファイルの中の、記事のオブジェクトの直下にある `media: [ … ]` の配列の位置を探す。
  *
- * 1. `media` のキーの後の `[` を探す
- * 2. 文字列の中を飛ばしながら、対応する `]` まで進む
+ * 1. 文字列とコメントの中を飛ばしながら、波かっこと角かっこの深さを数える
+ * 2. 記事のオブジェクトの直下（波かっこ1段、角かっこ0段）で `media:` のキーを見つけたら、対応する `]` まで進む
  *
  * @example
- * findMediaArray('{ "media": [1, [2]] }'); // => { start: 11, end: 19 }
+ * findMediaArray('{ "title": "media: [x]", "media": [1, [2]] }'); // => { start: 34, end: 42 }
  */
 export function findMediaArray(code: string): { start: number; end: number } | null {
-  // キーは引用符つき・なしの両方
-  const key = /["']?media["']?\s*:\s*\[/.exec(code);
-  if (!key) return null;
-  const start = key.index + key[0].length - 1;
-  let depth = 0;
-  let quote: string | null = null;
-  for (let i = start; i < code.length; i++) {
+  // キーは引用符つき・なしの両方。直前がキーの続きの文字でないこと
+  const key = /(?:"media"|'media'|media)\s*:\s*\[/y;
+  let braces = 0;
+  let brackets = 0;
+  for (let i = 0; i < code.length; i++) {
     const char = code[i];
-    if (quote) {
-      if (char === "\\") i++;
-      else if (char === quote) quote = null;
-      continue;
+    if (braces === 1 && brackets === 0 && !/[\w$]/.test(code[i - 1] ?? "")) {
+      key.lastIndex = i;
+      const match = key.exec(code);
+      if (match) {
+        const start = i + match[0].length - 1;
+        const end = closingBracket(code, start);
+        return end === -1 ? null : { start, end: end + 1 };
+      }
     }
-    if (char === '"' || char === "'" || char === "`") quote = char;
-    else if (char === "[") depth++;
-    else if (char === "]" && --depth === 0) return { start, end: i + 1 };
+    if (char === '"' || char === "'" || char === "`") i = skipString(code, i);
+    else if (char === "/" && code[i + 1] === "/") i = code.indexOf("\n", i) === -1 ? code.length : code.indexOf("\n", i);
+    else if (char === "{") braces++;
+    else if (char === "}") braces--;
+    else if (char === "[") brackets++;
+    else if (char === "]") brackets--;
   }
   return null;
+}
+
+/** 文字列の終わり（閉じる引用符の位置）を返す */
+function skipString(code: string, start: number): number {
+  const quote = code[start];
+  for (let i = start + 1; i < code.length; i++) {
+    if (code[i] === "\\") i++;
+    else if (code[i] === quote) return i;
+  }
+  return code.length;
+}
+
+/** start の `[` に対応する `]` の位置を返す（文字列の中は飛ばす。なければ -1） */
+function closingBracket(code: string, start: number): number {
+  let depth = 0;
+  for (let i = start; i < code.length; i++) {
+    const char = code[i];
+    if (char === '"' || char === "'" || char === "`") i = skipString(code, i);
+    else if (char === "[") depth++;
+    else if (char === "]" && --depth === 0) return i;
+  }
+  return -1;
 }
 
 /** 記事ファイルの media の配列の部分（`[ … ]`）を取り出す。なければ null */

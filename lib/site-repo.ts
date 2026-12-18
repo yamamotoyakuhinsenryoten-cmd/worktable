@@ -8,10 +8,13 @@ const LOG_DIRS = ["work", "experience", "development"] as const;
 export class SiteRepoError extends Error {
   readonly stage: string;
   readonly status?: number;
-  constructor(message: string, stage: string, status?: number) {
+  /** ブランチを進める呼び出しで応答が分からず、コミットされたかどうか分からない */
+  readonly uncertain: boolean;
+  constructor(message: string, stage: string, status?: number, uncertain = false) {
     super(message);
     this.stage = stage;
     this.status = status;
+    this.uncertain = uncertain;
   }
 }
 
@@ -81,7 +84,8 @@ export function createSiteRepo({ token, branch, fetch: fetchImpl = fetch }: { to
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
-      throw new SiteRepoError("GitHub に接続できませんでした", stage);
+      // ブランチを進める呼び出しは、GitHub 側で済んでいるかもしれない
+      throw new SiteRepoError("GitHub に接続できませんでした", stage, undefined, stage === "update_ref");
     }
     const data = await response.json().catch(() => null) as Record<string, unknown> | null;
     return { response, data };
@@ -143,6 +147,8 @@ export function createSiteRepo({ token, branch, fetch: fetchImpl = fetch }: { to
       body: { sha: commit.data.sha, force: false },
     });
     if (ref.response.status === 422) throw new SiteRepoConflictError("登録先ブランチが途中で進みました", "update_ref", 422);
+    // 5xx は、GitHub 側でブランチが進んだかどうか分からない
+    if (ref.response.status >= 500) throw new SiteRepoError(`GitHub がエラーを返しました（HTTP ${ref.response.status}）`, "update_ref", ref.response.status, true);
     if (!ref.response.ok) fail("update_ref", ref.response.status);
     return commit.data.sha as string;
   }

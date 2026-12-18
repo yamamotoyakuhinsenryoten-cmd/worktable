@@ -100,3 +100,20 @@ test("R-34: media registered before and some chosen replaces with only the overw
   const result = checkRegistration({ currentFile: withMedia, registeredFile: withMedia, hasRegisteredMedia: true, selected: [image] });
   assert.deepEqual(result.confirmations, ["overwrite"]);
 });
+
+test("review #1: text that contains 'media: [' is not taken for the media field", () => {
+  const tricky = { ...draft, title: 'media: [{ type: "image" }] を直す', approach: "media: []" };
+  const current = 'export const aroha001 = {\n  "title": "media: [x]",\n  "media": [\n    { "type": "image", "src": "/logs/aroha-001/IMG.jpg" }\n  ],\n};';
+  const literal = readMediaLiteral(current);
+  assert.equal(literal, '[\n    { "type": "image", "src": "/logs/aroha-001/IMG.jpg" }\n  ]');
+  const file = buildArticleFile(tricky, { mode: "keep", literal });
+  assert.ok(file.includes('"title": "media: [{ type: \\"image\\" }] を直す"'));
+  assert.ok(file.includes('"approach": "media: []"'));
+  assert.equal(readMediaLiteral(file), literal);
+});
+
+test("findMediaArray ignores nested media keys and comments", () => {
+  const code = 'export const x = {\n  // media: [comment]\n  related: [{ media: [1] }],\n  media: [2],\n};';
+  const range = findMediaArray(code);
+  assert.equal(code.slice(range.start, range.end), "[2]");
+});

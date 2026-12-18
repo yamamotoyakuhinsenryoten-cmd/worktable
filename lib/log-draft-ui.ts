@@ -18,6 +18,20 @@ export function draftFingerprint(value: { draft: unknown; mediaIds: number[]; se
   return JSON.stringify([value.draft, value.mediaIds, value.seriesKind]);
 }
 
+/**
+ * 比べる元に、AI の提案で自動で選んだ slug と系統の区別を入れる（自動で選んだだけでは変更と数えないため）。
+ *
+ * 1. 比べる元を読み戻す
+ * 2. 下書きの slug と系統の区別だけを入れ替えて、作り直す
+ *
+ * @example
+ * withAutoSelectedSlug(draftFingerprint({ draft: { slug: "" }, mediaIds: [], seriesKind: null }), "aroha-003", "existing"); // => '[{"slug":"aroha-003"},[],"existing"]'
+ */
+export function withAutoSelectedSlug(baseline: string, slug: string, seriesKind: string): string {
+  const [draft, mediaIds] = JSON.parse(baseline) as [Record<string, unknown>, number[], string | null];
+  return draftFingerprint({ draft: { ...draft, slug }, mediaIds, seriesKind });
+}
+
 const CONFIRMATION_TEXT: Record<RegistrationConfirmation, (slug: string) => string> = {
   overwrite: slug => `${slug} の記事は登録先ブランチにすでにあります。上書きします。`,
   manual_edit: () => "この記事は、前回の登録の後に手で直されています。上書きすると、その直しは消えます。",

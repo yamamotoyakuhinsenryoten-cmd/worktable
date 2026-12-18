@@ -3,7 +3,7 @@ import { addToIndex, articlePath, buildArticleFile, checkRegistration, INDEX_PAT
 import type { ArticleMedia, RegistrationConfirmation } from "./log-article";
 import type { LogDraft, LogType } from "./log-schema";
 // @ts-expect-error Node's native TypeScript execution requires explicit source extensions.
-import { SiteRepoConflictError } from "./site-repo.ts";
+import { SiteRepoConflictError, SiteRepoError } from "./site-repo.ts";
 import type { LogsSnapshot, SiteRepo } from "./site-repo";
 
 /** 登録履歴（log_registrations）の1行 */
@@ -65,10 +65,10 @@ const SLUG_TAKEN = "この slug は別のセッションが登録しています
  * 下書きを、登録先ブランチに1つのコミットで登録する（R-42、R-43、R-48、R-49）。
  *
  * 1. 登録後の slug・ログ種別の変更と、別のセッションの slug を断る
- * 2. 登録先ブランチを読み、途中で止まった登録なら、コミットせずに登録履歴を仕上げる
+ * 2. 登録先ブランチを読み、途中で止まった登録なら、コミットせずに登録履歴を仕上げる。今回の下書きが仕上げた中身と違えば、続けて登録する
  * 3. 確認が要るのに、まだ確認されていなければ、確認の種類を返す（コミットしない）
  * 4. 登録履歴を途中にしてから、記事ファイルと index.ts をコミットする。ブランチが進んでいたら、確かめ直して1回だけやり直す
- * 5. コミットの前に失敗したら登録履歴を戻す。コミットの後は登録履歴を仕上げる（失敗しても取り消さない）
+ * 5. コミットの前に失敗したら登録履歴を戻す。コミットされたか分からないときは途中のまま残す。コミットの後は登録履歴を仕上げる（失敗しても取り消さない）
  *
  * @example
  * await registerLog({ sessionId: 1, draft, selected: [], confirmed: [] }, { repo, store }); // => { status: "done", file: "data/logs/work/aroha-003.ts", commitSha: "…", committed: true }
@@ -81,7 +81,7 @@ export async function registerLog(input: RegisterInput, deps: { repo: SiteRepo; 
   const media: ArticleMedia[] = selected.map(item => ({ type: item.kind, src: mediaSrc(item.objectKey) }));
   const mediaIds = selected.map(item => item.id);
 
-  const previous = await step("read_registration", () => store.getRegistration(sessionId));
+  let previous = await step("read_registration", () => store.getRegistration(sessionId));
   if (previous && (previous.slug !== slug || previous.logType !== draft.type)) {
     throw new RegistrationError("登録を始めた後は、slug とログ種別を変えられません", 409, "check", "locked");
   }
@@ -93,8 +93,16 @@ export async function registerLog(input: RegisterInput, deps: { repo: SiteRepo; 
   // コミットの後で止まった登録は、ブランチにある中身が書く予定のものと同じなら、コミットせずに仕上げる
   const current = fileOf(snapshot, path);
   if (previous?.status === "pending" && previous.pendingFile !== null && current !== null && sameFile(previous.pendingFile, current)) {
-    await finish(store, { sessionId, fileContent: current, mediaIds: previous.pendingMediaIds ?? [], commitSha: snapshot.headSha });
-    return { status: "done", file: path, commitSha: snapshot.headSha, committed: false };
+    const finishedMediaIds = previous.pendingMediaIds ?? [];
+    await finish(store, { sessionId, fileContent: current, mediaIds: finishedMediaIds, commitSha: snapshot.headSha });
+    previous = {
+      ...previous, status: "done", pendingFile: null, pendingMediaIds: null, fileContent: current, mediaIds: finishedMediaIds,
+      hasRegisteredMedia: previous.hasRegisteredMedia || finishedMediaIds.length > 0,
+    };
+    // 今回の下書きが仕上げた中身と同じなら、ここで終わり。違えば、続けて普通の登録に進む
+    if (sameFile(prepare(snapshot, previous, draft, media, path).file, current)) {
+      return { status: "done", file: path, commitSha: snapshot.headSha, committed: false };
+    }
   }
 
   let plan = prepare(snapshot, previous, draft, media, path);
@@ -125,6 +133,10 @@ export async function registerLog(input: RegisterInput, deps: { repo: SiteRepo; 
       }
     }
   } catch (error) {
+    // コミットされたか分からない：途中のまま残し、押し直したときにブランチの中身と照らして仕上げる
+    if (error instanceof SiteRepoError && error.uncertain) {
+      throw new RegistrationError("サイトに登録できたか確かめられませんでした。もう一度「登録」を押してください（登録できていれば、そのまま仕上げます）", 502, error.stage, "uncertain");
+    }
     // コミットの前の失敗：登録履歴を登録前に戻す
     await store.restore(sessionId, previous).catch(restoreError => {
       console.error("Registration restore failed:", restoreError instanceof Error ? restoreError.name : "unknown");

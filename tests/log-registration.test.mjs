@@ -184,3 +184,50 @@ test("R-33: re-registering after a manual edit on the branch asks for the manual
   assert.equal(done.status, "done");
   assert.equal(repo.state.commits.length, 2);
 });
+
+test("review #2: when the branch update gives no answer, the pending row is kept and pressing again finishes", async () => {
+  for (const committed of [true, false]) {
+    const repo = fakeRepo();
+    const commit = repo.commitFiles;
+    repo.commitFiles = async input => {
+      if (committed) await commit(input); // GitHub 側では進んだ
+      throw new SiteRepoError("GitHub に接続できませんでした", "update_ref", undefined, true);
+    };
+    const store = fakeStore();
+    await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store }), error => error.code === "uncertain");
+    assert.equal(store.table.get(1).status, "pending", "the slug and media stay locked");
+
+    repo.commitFiles = commit;
+    const result = await registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store });
+    assert.equal(result.status, "done");
+    assert.equal(result.committed, !committed);
+    assert.equal(repo.state.commits.length, 1);
+    assert.equal(store.table.get(1).status, "done");
+  }
+});
+
+test("review #2: a definite 4xx at the branch update still restores the registration", async () => {
+  const repo = fakeRepo();
+  repo.commitFiles = async () => { throw new SiteRepoError("GitHub に断られました（権限か回数の上限）", "update_ref", 403); };
+  const store = fakeStore();
+  await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store }), error => error.status === 502);
+  assert.equal(store.table.size, 0);
+});
+
+test("review #3: after finishing a stopped registration, a changed draft goes on to a normal registration", async () => {
+  const repo = fakeRepo();
+  const store = fakeStore({ failFinish: true });
+  await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store }), error => error.code === "finish_failed");
+
+  const retryStore = fakeStore({ rows: [...store.table.values()] });
+  const edited = { ...draft, title: "直したタイトル" };
+  const first = await registerLog({ sessionId: 1, draft: edited, selected: [], confirmed: [] }, { repo, store: retryStore });
+  assert.deepEqual(first, { status: "needs_confirmation", confirmations: ["overwrite", "media_clear"] });
+  assert.equal(retryStore.table.get(1).status, "done", "the stopped registration is finished first");
+  assert.equal(repo.state.commits.length, 1);
+
+  const result = await registerLog({ sessionId: 1, draft: edited, selected: [], confirmed: ["overwrite", "media_clear"] }, { repo, store: retryStore });
+  assert.equal(result.committed, true);
+  assert.equal(repo.state.commits.length, 2);
+  assert.ok(repo.state.files[PATH].includes("直したタイトル"));
+});
