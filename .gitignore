@@ -47,6 +47,7 @@ credentials/mountain-book-dyeshop-8fa756f38c7c.json
 /e2e/.generated/
 /e2e/test-results/
 /e2e/playwright-report/
+/e2e/playwright-report-stage2/
 /test-results/
 /playwright-report/
 

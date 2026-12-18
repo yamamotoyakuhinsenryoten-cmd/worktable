@@ -2,6 +2,8 @@
 # 実施者の列は変えない。一部だけ自動で確かめたケース（partial）は結果を空けたまま、備考に書く。
 #   python scripts/writeback.py            … 書き戻す
 #   python scripts/writeback.py --dry-run  … 書く内容を表示するだけ
+#   python scripts/writeback.py --xlsx docs/systemtest/<slug>-st.xlsx --results test-results/results-stage2.json --commit <SHA>
+#     … 別の STケース（第2段など）に書き戻す。--commit は備考に書くコミット
 import json
 import re
 import subprocess
@@ -36,8 +38,25 @@ def walk(suite, file=None):
         yield from walk(child, file)
 
 
+def arg(name, default=None):
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+    return default
+
+
 def main():
+    global XLSX, RESULTS
     dry = "--dry-run" in sys.argv
+    if arg("--xlsx"):
+        XLSX = (E2E.parent / arg("--xlsx")).resolve()
+    if arg("--results"):
+        RESULTS = (E2E / arg("--results")).resolve()
+    commit = arg("--commit")
+    append = "--append-note" in sys.argv  # 備考の今の値（確認環境など）を残し、後ろに足す
+    manual = json.loads((E2E.parent / arg("--manual")).read_text(encoding="utf-8")) if arg("--manual") else {}
+    spec_dir = arg("--spec-dir", "")
     data = json.loads(RESULTS.read_text(encoding="utf-8"))
     run_date = datetime.fromisoformat(data["stats"]["startTime"].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
     version = chrome_version()
@@ -50,6 +69,9 @@ def main():
         case = cases.setdefault(m.group(1), {"statuses": [], "partial": [], "notes": [], "file": file, "errors": []})
         for t in spec["tests"]:
             for a in t.get("annotations", []):
+                if a["type"] == "skip":
+                    case.setdefault("skips", []).append(a.get("description", ""))
+                    continue
                 (case["partial"] if a["type"] == "partial" else case["notes"]).append(a.get("description", ""))
             for r in t.get("results", []):
                 case["statuses"].append(r["status"])
@@ -62,12 +84,42 @@ def main():
     ws = wb["STケース"]
     rows = {str(ws.cell(r, COL_ID).value).strip(): r for r in range(1, ws.max_row + 1) if ws.cell(r, COL_ID).value}
 
-    summary = {"合格": 0, "不合格": 0, "（一部・結果は空欄）": 0}
+    summary = {"合格": 0, "不合格": 0, "（一部・結果は空欄）": 0, "未実施・人が実施（結果は空欄）": 0}
+
+    def put_note(row, text):
+        cell = ws.cell(row, COL_NOTE)
+        if append and cell.value and str(cell.value).strip():
+            base_text = str(cell.value).split(" / ", 1)[0]
+            cell.value = f"{base_text} / {text}"
+        else:
+            cell.value = text
+
+    for case_id, text in manual.items():
+        row = rows.get(case_id)
+        if row is None:
+            continue
+        summary["未実施・人が実施（結果は空欄）"] += 1
+        print(f"{case_id}: 結果=（空欄） 備考={text}")
+        if not dry:
+            put_note(row, text)
+
     for case_id, case in sorted(cases.items(), key=lambda kv: int(kv[0][3:])):
-        if not case["statuses"] or any(s == "skipped" for s in case["statuses"]):
+        if case_id in manual:
+            continue
+        if not case["statuses"]:
+            continue
+        if any(s == "skipped" for s in case["statuses"]):
+            if not append:
+                continue  # 第1段の書き戻しは、今までどおり飛ばしたケースに触れない
+            text = "未実施: " + " ".join(dict.fromkeys(case.get("skips") or ["飛ばした"])) + f"（テストは e2e/{spec_dir + '/' if spec_dir else ''}{case['file']} にある）"
+            summary["未実施・人が実施（結果は空欄）"] += 1
+            print(f"{case_id}: 結果=（空欄） 備考={text}")
+            row = rows.get(case_id)
+            if row is not None and not dry:
+                put_note(row, text)
             continue
         passed = all(s == "passed" for s in case["statuses"])
-        base = f"Playwright（PC の Chrome {version}、e2e/{case['file']}）で自動確認。"
+        base = f"Playwright（PC の Chrome {version}、e2e/{spec_dir + '/' if spec_dir else ''}{case['file']}{'、コミット ' + commit if commit else ''}）で自動確認。"
         if passed and case["partial"]:
             result, text = None, base + " ".join(case["partial"])
             summary["（一部・結果は空欄）"] += 1
@@ -88,7 +140,7 @@ def main():
             if result:
                 ws.cell(row, COL_RESULT).value = result
             ws.cell(row, COL_DATE).value = run_date
-            ws.cell(row, COL_NOTE).value = text
+            put_note(row, text)
 
     print("内訳:", summary)
     if not dry:
