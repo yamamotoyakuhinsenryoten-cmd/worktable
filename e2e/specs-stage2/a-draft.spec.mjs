@@ -1,6 +1,7 @@
 // 下書きの保存と開き直し、選択、キャンセル、空の下書き（ST-03、ST-04、ST-13、ST-27、ST-28、ST-29）
 import { test, expect, openSession, note } from "../support/fixtures.mjs";
 import {
+  cancelDraft,
   chooseNewSeries, draftDialog, draftOf, generate, generateButton, headerSlug, newSession, openDraft, openDraftButton,
   freshOpen, pickerButtons, pickerOrders, postText, register, requireCommit, selectedSlug, sendMedia, seriesName, sessionRow, tapMedia, titleInput, waitCandidates,
 } from "../support/stage2.mjs";
@@ -178,9 +179,8 @@ test("ST-28 キャンセル: 未保存の下書きは残らず slug は生成前
   await generate(page);
   dialog = draftDialog(page);
   await expect(selectedSlug(dialog)).toHaveText(typed);
-  let asked = null;
-  page.once("dialog", d => { asked = d.message(); void d.accept(); });
-  await dialog.getByRole("button", { name: "キャンセル" }).click();
+  // 確認が出なかったときに受け手が残らないよう、閉じた後に外す cancelDraft を使う
+  const asked = await cancelDraft(page);
   await expect(dialog).toBeHidden();
   note(testInfo, `3のキャンセルでは、下書きを変えていないため確認は${asked ? "出た" : "出なかった"}（R-38: 変更がなければ確認なし）。`);
   await expect(headerSlug(page)).toHaveValue("");

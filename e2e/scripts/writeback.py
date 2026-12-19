@@ -51,34 +51,43 @@ def main():
     dry = "--dry-run" in sys.argv
     if arg("--xlsx"):
         XLSX = (E2E.parent / arg("--xlsx")).resolve()
-    if arg("--results"):
-        RESULTS = (E2E / arg("--results")).resolve()
+    # --results はカンマ区切りで複数渡せる。後ろのファイルにあるケースは、前のファイルの結果を置き換える（単独で流し直したとき）
+    result_files = [(E2E / x).resolve() for x in arg("--results").split(",")] if arg("--results") else [RESULTS]
     commit = arg("--commit")
     append = "--append-note" in sys.argv  # 備考の今の値（確認環境など）を残し、後ろに足す
     manual = json.loads((E2E.parent / arg("--manual")).read_text(encoding="utf-8")) if arg("--manual") else {}
     spec_dir = arg("--spec-dir", "")
-    data = json.loads(RESULTS.read_text(encoding="utf-8"))
-    run_date = datetime.fromisoformat(data["stats"]["startTime"].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
+    datas = [json.loads(f.read_text(encoding="utf-8")) for f in result_files]
+    run_date = datetime.fromisoformat(datas[0]["stats"]["startTime"].replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
     version = chrome_version()
 
     cases = {}
-    for file, spec in (x for s in data["suites"] for x in walk(s)):
-        m = re.match(r"(ST-\d+)", spec["title"])
-        if not m:
-            continue
-        case = cases.setdefault(m.group(1), {"statuses": [], "partial": [], "notes": [], "file": file, "errors": []})
-        for t in spec["tests"]:
-            for a in t.get("annotations", []):
-                if a["type"] == "skip":
-                    case.setdefault("skips", []).append(a.get("description", ""))
-                    continue
-                (case["partial"] if a["type"] == "partial" else case["notes"]).append(a.get("description", ""))
-            for r in t.get("results", []):
-                case["statuses"].append(r["status"])
-                for e in r.get("errors", []):
-                    first = (e.get("message") or "").strip().splitlines()
-                    if first:
-                        case["errors"].append(re.sub(r"\x1b\[[0-9;]*m", "", first[0])[:200])
+    for index, data in enumerate(datas):
+        found = {}
+        for file, spec in (x for s in data["suites"] for x in walk(s)):
+            m = re.match(r"(ST-\d+)", spec["title"])
+            if not m:
+                continue
+            case = found.setdefault(m.group(1), {"statuses": [], "partial": [], "notes": [], "file": file, "errors": []})
+            if index > 0 and not case["notes"]:
+                case["notes"].append("通しで流した後に、テストを直して（または単独で）流し直した結果。")
+            for t in spec["tests"]:
+                for a in t.get("annotations", []):
+                    if a["type"] == "skip":
+                        case.setdefault("skips", []).append(a.get("description", ""))
+                        continue
+                    (case["partial"] if a["type"] == "partial" else case["notes"]).append(a.get("description", ""))
+                for r in t.get("results", []):
+                    case["statuses"].append(r["status"])
+                    for e in r.get("errors", []):
+                        first = (e.get("message") or "").strip().splitlines()
+                        if first:
+                            case["errors"].append(re.sub(r"\x1b\[[0-9;]*m", "", first[0])[:200])
+        for case_id, case in found.items():
+            # 流れなかった（did not run／skipped だけの）ケースは、前の結果を消さない
+            if index > 0 and case_id in cases and not any(x in ("passed", "failed", "timedOut") for x in case["statuses"]):
+                continue
+            cases[case_id] = case
 
     wb = openpyxl.load_workbook(XLSX)
     ws = wb["STケース"]

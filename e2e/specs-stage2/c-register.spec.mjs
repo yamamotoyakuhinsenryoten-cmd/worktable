@@ -4,7 +4,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { test, expect, note } from "../support/fixtures.mjs";
-import { openFromPanel, deleteFromViewer, openPanel } from "../support/media-helpers.mjs";
+import { closePanel, openFromPanel, deleteFromViewer, openPanel } from "../support/media-helpers.mjs";
 import { env, ROOT_DIR } from "../support/env.mjs";
 import {
   cancelDraft, chooseNewSeries, draftDialog, freshOpen, generate, headerSlug, headerType, newSession, openDraft, pickerOrders,
@@ -86,7 +86,8 @@ test.describe("登録", () => {
       await expect(mediaCountButton(page)).toHaveAccessibleName("写真・動画の一覧（3件）");
       expect((await sessionMedia(session.id)).map(m => m.id)).toEqual([a.id, b.id, v.id]);
 
-      // 3. A と V の選択を外して登録し直す
+      // 3. A と V の選択を外して登録し直す（写真・動画の一覧を閉じてから）
+      await closePanel(page);
       await openDraft(page);
       const d2 = draftDialog(page);
       await tapMedia(d2, [0, 2]);
