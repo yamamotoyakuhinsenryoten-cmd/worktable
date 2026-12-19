@@ -40,14 +40,14 @@ export function parseSlug(slug: string): { series: string; number: number } | nu
 /**
  * 系統名として使える文字列かを確かめる。
  *
- * 1. 半角の英小文字・数字とハイフンだけで、ハイフンが端や連続にないこと
+ * 1. 英小文字で始まり、半角の英小文字・数字とハイフンだけで、ハイフンが端や連続にないこと（記事の export 名が数字で始まらないため）
  * 2. 末尾が「-3桁の数字」でないこと（番号はプログラムが付けるため）
  *
  * @example
  * isValidSeriesName("aroha"); // => true
  */
 export function isValidSeriesName(name: string): boolean {
-  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) && !/-\d{3,}$/.test(name);
+  return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name) && !/-\d{3,}$/.test(name);
 }
 
 /** 番号を3桁の文字列にして、系統名とつなぐ */

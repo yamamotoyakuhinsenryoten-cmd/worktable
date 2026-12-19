@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { RegistrationConfirmation } from "@/lib/log-article";
-import { registerLog, RegistrationError } from "@/lib/log-registration";
+import { dbErrorCode, registerLog, RegistrationError } from "@/lib/log-registration";
 import { checkDraft, type LogDraft } from "@/lib/log-schema";
 import { DraftError, registrationStore, selectSessionMedia } from "@/lib/log-store";
 import { siteRepoFromEnv, SiteRepoError } from "@/lib/site-repo";
@@ -41,10 +41,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ success: true, file: result.file, committed: result.committed });
   } catch (error) {
     if (error instanceof DraftError) return NextResponse.json({ error: error.message }, { status: error.status });
-    // 理由は段階と状態の番号だけをログに残す（テキスト、トークンは出さない）
+    // 理由は段階、状態の番号、GitHub の HTTP 状態、DB のエラーの番号だけをログに残す（テキスト、トークンは出さない）
     const stage = error instanceof RegistrationError || error instanceof SiteRepoError ? error.stage : "unknown";
     const status = error instanceof RegistrationError ? error.status : error instanceof SiteRepoError ? 502 : 500;
-    console.error("Log registration failed:", { sessionId, slug: draft.slug, stage, status, code: error instanceof RegistrationError ? error.code : undefined });
+    console.error("Log registration failed:", { sessionId, slug: draft.slug, stage, status, code: error instanceof RegistrationError ? error.code : undefined,
+      githubStatus: error instanceof RegistrationError ? error.githubStatus : error instanceof SiteRepoError ? error.status : undefined,
+      dbCode: error instanceof RegistrationError ? error.dbCode : dbErrorCode(error),
+    });
     const message = error instanceof RegistrationError ? error.message : error instanceof SiteRepoError ? `サイトに登録できませんでした：${error.message}` : "サイトへの登録に失敗しました";
     return NextResponse.json({ error: message, code: error instanceof RegistrationError ? error.code : undefined }, { status });
   }

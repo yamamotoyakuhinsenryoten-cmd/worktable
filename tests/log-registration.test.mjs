@@ -231,3 +231,51 @@ test("review #3: after finishing a stopped registration, a changed draft goes on
   assert.equal(repo.state.commits.length, 2);
   assert.ok(repo.state.files[PATH].includes("直したタイトル"));
 });
+
+test("review #9: failures carry the GitHub HTTP status and the DB error code for the server log", async () => {
+  const { dbErrorCode } = await import("../lib/log-registration.ts");
+  const repo = fakeRepo();
+  repo.commitFiles = async () => { throw new SiteRepoError("GitHub のトークンが無効です", "create_commit", 401); };
+  await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store: fakeStore() }), error => error.githubStatus === 401 && error.dbCode === undefined);
+
+  const store = fakeStore();
+  store.beginPending = async () => { throw Object.assign(new Error("permission denied for table log_registrations"), { code: "42501" }); };
+  await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo: fakeRepo(), store }), error => error.dbCode === "42501" && !error.message.includes("permission"));
+
+  assert.equal(dbErrorCode({ code: "secret value" }), undefined);
+  assert.equal(dbErrorCode(null), undefined);
+});
+
+test("ST-32/AC-51: a failure saving the planned media shows a message, leaves branch and registration as before, and a later press registers", async () => {
+  const repo = fakeRepo();
+  const store = fakeStore({ failBegin: true });
+  await assert.rejects(
+    registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store }),
+    error => error.stage === "begin_pending" && error.status === 500 && error.message.includes("登録履歴を保存できませんでした"),
+  );
+  assert.equal(repo.state.commits.length, 0);
+  assert.equal(repo.state.files[PATH], undefined);
+  assert.equal(store.table.size, 0, "the registration stays as before (none)");
+
+  // 復旧してもう一度「登録」
+  const result = await registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store: fakeStore() });
+  assert.equal(result.status, "done");
+  assert.equal(result.committed, true);
+  assert.equal(repo.state.commits.length, 1);
+});
+
+test("ST-33/AC-51: while the registration is pending after a finish failure, the slug and log type cannot change", async () => {
+  const repo = fakeRepo();
+  const store = fakeStore({ failFinish: true });
+  await assert.rejects(registerLog({ sessionId: 1, draft, selected: [image], confirmed: [] }, { repo, store }), error => error.code === "finish_failed" && error.message.includes("もう一度「登録」を押すと仕上げます"));
+  const pending = store.table.get(1);
+  assert.equal(pending.status, "pending");
+  assert.deepEqual(pending.pendingMediaIds, [7], "the written media stay locked against deletion");
+
+  const retryStore = fakeStore({ rows: [pending] });
+  for (const changed of [{ ...draft, slug: "aroha-004" }, { ...draft, type: "experience", category: "コーヒー店" }]) {
+    await assert.rejects(registerLog({ sessionId: 1, draft: changed, selected: [image], confirmed: ["overwrite"] }, { repo, store: retryStore }), error => error.code === "locked" && error.status === 409);
+  }
+  assert.equal(repo.state.commits.length, 1);
+  assert.equal(retryStore.table.get(1).status, "pending");
+});

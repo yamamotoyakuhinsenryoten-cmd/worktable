@@ -40,12 +40,31 @@ export class RegistrationError extends Error {
   readonly status: number;
   readonly stage: string;
   readonly code: string;
-  constructor(message: string, status: number, stage: string, code = "failed") {
+  /** サーバーのログに残す理由：GitHub の HTTP 状態と、DB のエラーの番号（SQLSTATE） */
+  readonly githubStatus?: number;
+  readonly dbCode?: string;
+  constructor(message: string, status: number, stage: string, code = "failed", detail: { githubStatus?: number; dbCode?: string } = {}) {
     super(message);
     this.status = status;
     this.stage = stage;
     this.code = code;
+    this.githubStatus = detail.githubStatus;
+    this.dbCode = detail.dbCode;
   }
+}
+
+/**
+ * DB のエラーから、ログに残してよい理由の番号（SQLSTATE）だけを取り出す。
+ *
+ * 1. エラーに5文字の英数字の code があれば、それを返す
+ * 2. なければ undefined（メッセージや値は返さない）
+ *
+ * @example
+ * dbErrorCode({ code: "42501" }); // => "42501"
+ */
+export function dbErrorCode(error: unknown): string | undefined {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : undefined;
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
 }
 
 export type RegisterInput = {
@@ -135,7 +154,7 @@ export async function registerLog(input: RegisterInput, deps: { repo: SiteRepo; 
   } catch (error) {
     // コミットされたか分からない：途中のまま残し、押し直したときにブランチの中身と照らして仕上げる
     if (error instanceof SiteRepoError && error.uncertain) {
-      throw new RegistrationError("サイトに登録できたか確かめられませんでした。もう一度「登録」を押してください（登録できていれば、そのまま仕上げます）", 502, error.stage, "uncertain");
+      throw new RegistrationError("サイトに登録できたか確かめられませんでした。もう一度「登録」を押してください（登録できていれば、そのまま仕上げます）", 502, error.stage, "uncertain", { githubStatus: error.status });
     }
     // コミットの前の失敗：登録履歴を登録前に戻す
     await store.restore(sessionId, previous).catch(restoreError => {
@@ -184,30 +203,31 @@ async function beginPending(store: RegistrationStore, input: Parameters<Registra
     await store.beginPending(input);
   } catch (error) {
     if (error instanceof SlugTakenError) throw new RegistrationError(SLUG_TAKEN, 409, "begin_pending", "slug_taken");
-    throw new RegistrationError("登録履歴を保存できませんでした。もう一度「登録」を押してください", 500, "begin_pending");
+    throw new RegistrationError("登録履歴を保存できませんでした。もう一度「登録」を押してください", 500, "begin_pending", "failed", { dbCode: dbErrorCode(error) });
   }
 }
 
 async function finish(store: RegistrationStore, input: Parameters<RegistrationStore["finish"]>[0]) {
   try {
     await store.finish(input);
-  } catch {
-    throw new RegistrationError("サイトには登録しましたが、登録履歴を保存できませんでした。もう一度「登録」を押すと仕上げます", 500, "finish", "finish_failed");
+  } catch (error) {
+    throw new RegistrationError("サイトには登録しましたが、登録履歴を保存できませんでした。もう一度「登録」を押すと仕上げます", 500, "finish", "finish_failed", { dbCode: dbErrorCode(error) });
   }
 }
 
 async function step<T>(stage: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
-  } catch {
-    throw new RegistrationError("登録履歴を読めませんでした。もう一度「登録」を押してください", 500, stage);
+  } catch (error) {
+    throw new RegistrationError("登録履歴を読めませんでした。もう一度「登録」を押してください", 500, stage, "failed", { dbCode: dbErrorCode(error) });
   }
 }
 
 function toRegistrationError(error: unknown): RegistrationError {
   if (error instanceof RegistrationError) return error;
   if (error && typeof error === "object" && "stage" in error && error instanceof Error) {
-    return new RegistrationError(`サイトに登録できませんでした：${error.message}`, 502, String((error as { stage: unknown }).stage));
+    const githubStatus = error instanceof SiteRepoError ? error.status : undefined;
+    return new RegistrationError(`サイトに登録できませんでした：${error.message}`, 502, String((error as { stage: unknown }).stage), "failed", { githubStatus });
   }
   return new RegistrationError("サイトに登録できませんでした", 500, "unknown");
 }

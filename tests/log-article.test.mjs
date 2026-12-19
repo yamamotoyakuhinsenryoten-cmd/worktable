@@ -117,3 +117,9 @@ test("findMediaArray ignores nested media keys and comments", () => {
   const range = findMediaArray(code);
   assert.equal(code.slice(range.start, range.end), "[2]");
 });
+
+test("review N-2: block comments with quotes or braces do not confuse the media search", () => {
+  const code = "export const x = {\n  /* don't { touch } media: [no] */\n  title: \"t\",\n  media: [3],\n};";
+  const range = findMediaArray(code);
+  assert.equal(code.slice(range.start, range.end), "[3]");
+});

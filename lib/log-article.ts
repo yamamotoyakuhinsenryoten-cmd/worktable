@@ -56,7 +56,7 @@ export function buildArticleFile(draft: LogDraft, plan: MediaPlan): string {
 /**
  * ファイルの中の、記事のオブジェクトの直下にある `media: [ … ]` の配列の位置を探す。
  *
- * 1. 文字列とコメントの中を飛ばしながら、波かっこと角かっこの深さを数える
+ * 1. 文字列とコメント（行コメントとブロックコメント）の中を飛ばしながら、波かっこと角かっこの深さを数える
  * 2. 記事のオブジェクトの直下（波かっこ1段、角かっこ0段）で `media:` のキーを見つけたら、対応する `]` まで進む
  *
  * @example
@@ -80,6 +80,8 @@ export function findMediaArray(code: string): { start: number; end: number } | n
     }
     if (char === '"' || char === "'" || char === "`") i = skipString(code, i);
     else if (char === "/" && code[i + 1] === "/") i = code.indexOf("\n", i) === -1 ? code.length : code.indexOf("\n", i);
+    // ブロックコメントは閉じるところまで飛ばす
+    else if (char === "/" && code[i + 1] === "*") i = code.indexOf("*/", i + 2) === -1 ? code.length : code.indexOf("*/", i + 2) + 1;
     else if (char === "{") braces++;
     else if (char === "}") braces--;
     else if (char === "[") brackets++;

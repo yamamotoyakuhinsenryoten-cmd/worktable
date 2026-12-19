@@ -71,7 +71,7 @@ export function validateLogDraft(value: unknown): value is LogDraft {
  * 保存・登録する下書きの形を確かめ、問題があれば画面に出す言葉を返す。
  *
  * 1. 下書きの形とカテゴリを確かめる
- * 2. slug が空でなければ、半角英小文字・数字とハイフンだけかを確かめる（requireSlug なら空も断る）
+ * 2. slug が空でなければ、英小文字で始まり、半角英小文字・数字とハイフンだけかを確かめる（requireSlug なら空も断る）
  * 3. カテゴリごとの項目が、定義どおりの順でそろっているかを確かめる
  *
  * @example
@@ -82,6 +82,8 @@ export function checkDraft(draft: unknown, { requireSlug }: { requireSlug: boole
   const slug = draft.slug;
   if (requireSlug && slug === "") return "slug を選んでください";
   if (slug !== "" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return "slugは半角英小文字・数字とハイフンのみ使用できます";
+  // 記事の export 名（slug からハイフンを除いたもの）は、数字で始められない
+  if (slug !== "" && !/^[a-z]/.test(slug)) return "slugは英小文字で始めてください";
   if (draft.type !== "development") {
     const fields = CATEGORY_FIELDS[draft.type][draft.category];
     const supplied = draft.details ?? [];

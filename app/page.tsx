@@ -140,6 +140,8 @@ export default function Home() {
   const [isGeneratingLog, setIsGeneratingLog] = useState(false);
   const [logDraft, setLogDraft] = useState<LogDraft | null>(null);
   const [isRegisteringLog, setIsRegisteringLog] = useState(false);
+  // 登録中の印（状態が画面に反映される前の二重押しも止める）
+  const registeringRef = useRef(false);
   const [registrationMessage, setRegistrationMessage] = useState("");
   // 下書き画面の、記事に載せる画像・動画の選択（掲載順）、系統の区別、AI の提案
   const [draftMediaIds, setDraftMediaIds] = useState<number[]>([]);
@@ -151,6 +153,8 @@ export default function Home() {
   const [isRegeneratingLog, setIsRegeneratingLog] = useState(false);
   const [isOpeningDraft, setIsOpeningDraft] = useState(false);
   const [draftStatuses, setDraftStatuses] = useState<Record<number, DraftStatus>>({});
+  // 下書きの有無を読めなかったセッション（「もう一度読む」を出す）
+  const [draftStatusErrors, setDraftStatusErrors] = useState<Record<number, boolean>>({});
   const [isPostingInstagram, setIsPostingInstagram] = useState(false);
   const [instagramMessage, setInstagramMessage] = useState("");
   const sessionActionRunningRef = useRef(false);
@@ -986,9 +990,11 @@ export default function Home() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error ?? "下書きを読めませんでした");
       setDraftStatuses((current) => ({ ...current, [sessionId]: { hasDraft: data.draft !== null, registration: data.registration ?? null } }));
+      setDraftStatusErrors((current) => ({ ...current, [sessionId]: false }));
       return data as { draft: { draft: LogDraft; mediaIds: number[]; seriesKind: SeriesKind | null } | null; registration: DraftStatus["registration"] };
     } catch (error) {
       console.error(error);
+      setDraftStatusErrors((current) => ({ ...current, [sessionId]: true }));
       return null;
     }
   };
@@ -1142,12 +1148,13 @@ export default function Home() {
 
   // ログをサイトに登録（下書きを保存してから、登録先ブランチにコミットする）
   const handleRegisterLog = async () => {
-    if (!logDraft || !activeSession || isRegisteringLog) return;
+    if (!logDraft || !activeSession || isRegisteringLog || registeringRef.current) return;
     if (logDraft.slug === "") {
       setRegistrationMessage("slug を選んでください（系統の候補から選ぶか、新しい系統の名前を入れてください）");
       return;
     }
 
+    registeringRef.current = true;
     setIsRegisteringLog(true);
     setRegistrationMessage("");
     const sessionId = activeSession.id;
@@ -1196,6 +1203,7 @@ export default function Home() {
         error instanceof Error ? error.message : "サイトへの登録に失敗しました",
       );
     } finally {
+      registeringRef.current = false;
       setIsRegisteringLog(false);
       void loadDraftStatus(sessionId);
     }
@@ -1575,6 +1583,13 @@ export default function Home() {
                 >
                   {isOpeningDraft ? "開いています…" : "下書きを開く"}
                 </button>
+              ) : activeDraftStatus === undefined && activeSessionId !== null && draftStatusErrors[activeSessionId] ? (
+                <div role="alert" className="hidden items-center gap-2 text-sm text-red-700 md:flex">
+                  <span>下書きを読めませんでした</span>
+                  <button type="button" onClick={() => void loadDraftStatus(activeSessionId)} className="rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 hover:bg-zinc-100">
+                    もう一度読む
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"

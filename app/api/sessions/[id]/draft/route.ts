@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { DraftError, getDraft, getRegistrationState, saveDraft } from "@/lib/log-store";
+import { dbErrorCode } from "@/lib/log-registration";
 import { checkDraft, type LogDraft } from "@/lib/log-schema";
 
 export const runtime = "nodejs";
@@ -28,7 +29,7 @@ export async function GET(_request: Request, context: RouteContext) {
     const [draft, registration] = await Promise.all([getDraft(sessionId), getRegistrationState(sessionId)]);
     return NextResponse.json({ draft, registration });
   } catch (error) {
-    console.error("Draft read failed:", { sessionId, reason: error instanceof Error ? error.name : "unknown" });
+    console.error("Draft read failed:", { sessionId, reason: error instanceof Error ? error.name : "unknown", dbCode: dbErrorCode(error) });
     return NextResponse.json({ error: "下書きを読めませんでした" }, { status: 500 });
   }
 }
@@ -59,7 +60,7 @@ export async function PUT(request: Request, context: RouteContext) {
     return NextResponse.json(await saveDraft(sessionId, { draft: body!.draft as LogDraft, mediaIds: mediaIds as number[], seriesKind }));
   } catch (error) {
     if (error instanceof DraftError) return NextResponse.json({ error: error.message }, { status: error.status });
-    console.error("Draft save failed:", { sessionId, reason: error instanceof Error ? error.name : "unknown" });
+    console.error("Draft save failed:", { sessionId, reason: error instanceof Error ? error.name : "unknown", dbCode: dbErrorCode(error) });
     return NextResponse.json({ error: "下書きを保存できませんでした。もう一度「登録」を押してください" }, { status: 500 });
   }
 }

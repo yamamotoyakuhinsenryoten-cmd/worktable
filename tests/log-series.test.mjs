@@ -63,6 +63,9 @@ test("series names must be lowercase letters, digits and single hyphens without 
   assert.ok(!isValidSeriesName("aroha-003"));
   assert.ok(!isValidSeriesName("-aroha"));
   assert.ok(!isValidSeriesName(""));
+  // 記事の export 名が数字で始まらないように、先頭は英字
+  assert.ok(!isValidSeriesName("2024trip"));
+  assert.ok(isValidSeriesName("trip2024"));
 });
 
 test("toSiteLogEntries reads log files only and their category", () => {
@@ -77,4 +80,11 @@ test("toSiteLogEntries reads log files only and their category", () => {
     { logType: "experience", slug: "bench-001", category: "コーヒー店" },
   ]);
   assert.equal(readCategory("no category"), "");
+});
+
+test("review #7: a draft slug that starts with a digit is refused", async () => {
+  const { checkDraft, emptyLogDraft } = await import("../lib/log-schema.ts");
+  const base = { ...emptyLogDraft("work", "縫物"), title: "t" };
+  assert.equal(checkDraft({ ...base, slug: "2024trip-001" }, { requireSlug: true }), "slugは英小文字で始めてください");
+  assert.equal(checkDraft({ ...base, slug: "trip-001" }, { requireSlug: true }), null);
 });
