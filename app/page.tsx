@@ -1536,7 +1536,7 @@ export default function Home() {
                         ),
                       );
                     }}
-                    className="rounded-md border border-zinc-300 px-2 py-1 text-sm"
+                    className="rounded-md border border-zinc-300 px-2 py-1 text-sm disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-500"
                   >
                     {" "}
                     <option value="work">work</option>{" "}
@@ -1558,7 +1558,8 @@ export default function Home() {
                     placeholder="slug"
                     readOnly={isRegistrationLocked}
                     title={isRegistrationLocked ? "登録済みのため変えられません" : undefined}
-                    className="w-48 rounded-md border border-zinc-300 px-3 py-1 text-sm outline-none focus:border-zinc-500"
+                    // 登録済みで変えられないときはグレーにする
+                    className={`w-48 rounded-md border border-zinc-300 px-3 py-1 text-sm outline-none focus:border-zinc-500 ${isRegistrationLocked ? "cursor-not-allowed bg-zinc-100 text-zinc-500" : ""}`}
                   />{" "}
                 </div>
               )}{" "}
