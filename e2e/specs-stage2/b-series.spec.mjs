@@ -3,9 +3,16 @@
 import { test, expect, markPartial, note } from "../support/fixtures.mjs";
 import {
   branchArticles, cancelDraft, candidateList, chooseNewSeries, draftDialog, freshOpen, generate, headerSlug, headsBefore, newSession, nextSlugOf,
-  NO_COMMIT_REASON, postText, register, registrationOf, selectedSlug, seriesKindLabel, waitCandidates,
+  forwardTo, NO_COMMIT_REASON, postText, register, registrationOf, requireCommit, selectedSlug, seriesKindLabel, waitCandidates,
 } from "../support/stage2.mjs";
 import { commitsSince, readFile, testHead } from "../support/site-branch.mjs";
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { BAD_GITHUB_PORT, BAD_GITHUB_URL, STATE_DIR } from "../support/env.mjs";
+
+const serverLog = port => path.join(STATE_DIR, `server-${port}.log`);
+const logSize = port => { try { return statSync(serverLog(port)).size; } catch { return 0; } };
+const logSince = (port, offset) => readFileSync(serverLog(port)).subarray(offset).toString("utf8");
 
 const ALOHA_MEMO = "[E2E-PW] テスト用のメモ。アロハシャツを縫った。前に作ったアロハシャツの続きで、今回は開襟にした。生地は綿、ミシンで2日。";
 // 架空の店（サイトにない店）
@@ -168,17 +175,20 @@ test("ST-10 別の既存の系統を選ぶとその次の番号、新しい系�
 });
 
 test("ST-11 系統の提案に失敗しても下書きは開き、候補の一覧は何も選ばれておらず、選んで登録できる", async ({ page, request }, testInfo) => {
+  requireCommit(test);
   const session = await newSession(request, "ST-11");
   await postText(request, session, ALOHA_MEMO);
   await freshOpen(page, session);
-  // 提案の失敗の再現: /api/log の応答から系統の提案を外す（サーバーが提案に失敗したときと同じ suggestion: null の応答にする）
-  await page.route(url => new URL(url).pathname === "/api/log", async route => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({ response, json: { ...body, suggestion: null } });
-  });
+  // 提案の失敗の起こし方: 「ログを生成」（/api/log）だけを、GitHub のトークンが無効なサーバー（3104）に送る。
+  // そのサーバーは既存の系統の一覧を読めないので、系統の提案に失敗する（テキストの生成は本物の OpenAI で行う）。
+  const offset = logSize(BAD_GITHUB_PORT);
+  const unroute = await forwardTo(page, /^\/api\/log$/, BAD_GITHUB_URL);
   const g = await generate(page);
+  await unroute();
   expect(g.status).toBe(200);
+  expect(g.data.suggestion).toBeNull();
+  const log = logSince(BAD_GITHUB_PORT, offset);
+  expect(log).toContain("Log series for suggestion failed");
   const dialog = draftDialog(page);
   await waitCandidates(dialog);
   await expect(selectedSlug(dialog)).toHaveText("未選択");
@@ -186,13 +196,11 @@ test("ST-11 系統の提案に失敗しても下書きは開き、候補の一�
   const first = (await candidateList(dialog).getByRole("listitem").first().innerText()).trim().split(/\s+/)[0];
   await candidateList(dialog).getByText(first, { exact: true }).click();
   await expect(selectedSlug(dialog)).toHaveText(first);
-  let how = "提案の失敗は、/api/log の応答の suggestion を null に書き換えて再現した（OpenAI の鍵を無効にすると、テキストの生成そのものが失敗して下書きが開かないため。ST-05 の手順2を参照）。";
-  if (headsBefore()?.canCommit?.ok) {
-    const r = await register(page);
-    expect(r.closed, r.message).toBe(true);
-    expect((await registrationOf(session.id)).slug).toBe(first);
-  } else {
-    how += ` 手順2の登録は、${NO_COMMIT_REASON}。`;
-  }
-  markPartial(testInfo, how);
+  const head = await testHead();
+  const r = await register(page);
+  expect(r.closed, r.message).toBe(true);
+  expect((await registrationOf(session.id)).slug).toBe(first);
+  expect(await commitsSince(head)).toHaveLength(1);
+  const line = (/Log series for suggestion failed:[^}]*\}/.exec(log)?.[0] ?? "").replace(/\s+/g, " ");
+  note(testInfo, `提案の失敗は、/api/log だけを GitHub のトークンが無効なサーバー（3104）に送って起こした（サーバーのログ: ${line.trim().slice(0, 160)}）。選んだ ${first} で登録した。`);
 });

@@ -1,4 +1,4 @@
-// 単体テストで確かめるケース（ST-08、ST-41〜ST-43、ST-52）。node --test を流し、すべて通ることを確かめる。
+// 単体テストで確かめるケース（ST-08、ST-32、ST-33 の手順1・3、ST-41〜ST-43、ST-52）。node --test を流し、すべて通ることを確かめる。
 // 画面は使わない。
 import { spawnSync } from "node:child_process";
 import { test, expect } from "@playwright/test";
@@ -30,6 +30,27 @@ test("ST-08 slug の番号: 欠番、別のログ種別の同じ系統、ハイ�
   for (const part of ["欠番があっても最大の番号＋1", "別のログ種別にも同じ系統", "ハイフンを含む系統名", "新しい系統は 001", "PC にだけある記事ファイルは数えない"]) {
     expect(r.names.some(n => n.includes(part)), part).toBe(true);
   }
+});
+
+import { execSync } from "node:child_process";
+const appCommit = () => { try { return execSync("git rev-parse --short HEAD", { cwd: UNIT_ROOT, encoding: "utf8" }).trim(); } catch { return "（不明）"; } };
+
+test("ST-32 書く予定の画像・動画の保存（登録履歴の保存）を失敗させると、失敗の文が出て、コミットはなく、登録履歴は登録前のまま、復旧後に登録できる（単体テスト）", async ({}, testInfo) => {
+  const r = runNodeTest(["tests/log-registration.test.mjs"]);
+  const name = r.names.find(n => n.startsWith("ST-32/AC-51:"));
+  note(testInfo, `単体テスト tests/log-registration.test.mjs の「${name ?? "ST-32/AC-51"}」で確かめた（node --test、${r.pass}/${r.tests} 件が通った、コミット ${appCommit()}）。失敗の段階は begin_pending（登録履歴に書く予定の画像・動画を保存するところ）。アプリのコードを変えずに画面からは起こせないため、画面テストでは流していない。`);
+  expect(r.status, r.out).toBe(0);
+  expect(r.fail).toBe(0);
+  expect(name).toBeTruthy();
+});
+
+test("ST-33 コミットの後の仕上げに失敗すると、途中の状態で slug とログ種別を変えられず、書いた画像・動画が pending_media_ids に残る（単体テスト。手順2は f-db.spec.mjs）", async ({}, testInfo) => {
+  const r = runNodeTest(["tests/log-registration.test.mjs"]);
+  const name = r.names.find(n => n.startsWith("ST-33/AC-51:"));
+  note(testInfo, `単体テスト tests/log-registration.test.mjs の「${name ?? "ST-33/AC-51"}」で確かめた（node --test、${r.pass}/${r.tests} 件が通った、コミット ${appCommit()}）。`);
+  expect(r.status, r.out).toBe(0);
+  expect(r.fail).toBe(0);
+  expect(name).toBeTruthy();
 });
 
 test("ST-41 登録のやり直し: 1回目でブランチが進んでいたら1回だけやり直し、2回目も失敗すると失敗を返し、3回目は試さない", async ({}, testInfo) => {

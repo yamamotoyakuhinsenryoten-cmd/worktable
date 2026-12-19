@@ -5,7 +5,7 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test, expect, markPartial, note } from "../support/fixtures.mjs";
-import { BAD_DB_URL, BAD_GITHUB_URL, BAD_OPENAI_URL, env, STATE_DIR, WRONG_GITHUB_TOKEN } from "../support/env.mjs";
+import { BAD_DB_URL, BAD_GITHUB_PORT, BAD_GITHUB_URL, BAD_OPENAI_URL, env, STATE_DIR, WRONG_GITHUB_TOKEN } from "../support/env.mjs";
 import {
   chooseNewSeries, draftDialog, draftOf, forwardTo, freshOpen, generate, headerSlug, headsBefore, newSession, openDraft, pickerOrders,
   postText, register, registrationOf, requireCommit, RUN, selectedSlug, sendMedia, seriesName, tapMedia, titleInput, waitCandidates,
@@ -149,9 +149,14 @@ test("ST-31 コミットの前で失敗させると失敗が表示され、登�
   await chooseNewSeries(dialog, seriesName("ST-31"));
   const back = await forwardTo(page, REGISTER, BAD_GITHUB_URL);
   const head = await testHead();
+  const offset = logSize(BAD_GITHUB_PORT);
   let r = await register(page);
   expect(r.closed).toBe(false);
   expect(r.message).toContain("サイトに登録できませんでした");
+  // 失敗した段階をサーバーのログから読む（コミットの前の段階であること）
+  const failed = (/Log registration failed:[^}]*\}/.exec(logSince(BAD_GITHUB_PORT, offset))?.[0] ?? "").replace(/\s+/g, " ");
+  const stage = /stage: '([a-z_]+)'/.exec(failed)?.[1] ?? "";
+  expect(["read_ref", "read_commit", "read_tree", "read_file", "create_blob", "create_tree", "create_commit"]).toContain(stage);
   expect(await testHead()).toBe(head);
   expect(await registrationOf(session.id)).toBeNull();
   await back();
@@ -159,7 +164,7 @@ test("ST-31 コミットの前で失敗させると失敗が表示され、登�
   expect(r.closed, r.message).toBe(true);
   expect(await commitsSince(head)).toHaveLength(1);
   expect((await registrationOf(session.id)).status).toBe("done");
-  note(testInfo, "登録のリクエストだけを、GitHub のトークンが無効なサーバー（3104）に送って失敗させた。");
+  note(testInfo, `登録のリクエストだけを、GitHub のトークンが無効なサーバー（3104）に送って失敗させた。失敗した段階は ${stage}（サーバーのログ: ${failed.trim().slice(0, 200)}）。`);
 });
 
 test("ST-44 GitHub のトークンを無効にして登録を失敗させても、画面のメッセージ、サーバーのログ、ブラウザへの応答にトークンの値が出ない", async ({ page, request }, testInfo) => {

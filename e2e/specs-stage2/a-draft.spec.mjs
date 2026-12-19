@@ -1,11 +1,11 @@
 // 下書きの保存と開き直し、選択、キャンセル、空の下書き（ST-03、ST-04、ST-13、ST-27、ST-28、ST-29）
 import { test, expect, openSession, note } from "../support/fixtures.mjs";
 import {
-  cancelDraft,
+  cancelDraft, forwardTo,
   chooseNewSeries, draftDialog, draftOf, generate, generateButton, headerSlug, newSession, openDraft, openDraftButton,
   freshOpen, pickerButtons, pickerOrders, postText, register, requireCommit, selectedSlug, sendMedia, seriesName, sessionRow, tapMedia, titleInput, waitCandidates,
 } from "../support/stage2.mjs";
-import { GOOD_URL } from "../support/env.mjs";
+import { BAD_OPENAI_URL, GOOD_URL } from "../support/env.mjs";
 
 const SEWING_MEMO = "[E2E-PW] テスト用のメモ。アロハシャツを縫った。生地は綿、ミシンで2日かけて仕上げた。襟の形が難しかった。";
 
@@ -182,7 +182,8 @@ test("ST-28 キャンセル: 未保存の下書きは残らず slug は生成前
   // 確認が出なかったときに受け手が残らないよう、閉じた後に外す cancelDraft を使う
   const asked = await cancelDraft(page);
   await expect(dialog).toBeHidden();
-  note(testInfo, `3のキャンセルでは、下書きを変えていないため確認は${asked ? "出た" : "出なかった"}（R-38: 変更がなければ確認なし）。`);
+  // 何も変えていないので確認は出ない（STケースの手順3）
+  expect(asked).toBeNull();
   await expect(headerSlug(page)).toHaveValue("");
   expect((await sessionRow(s3.id)).slug).toBe("");
   expect(await draftOf(s3.id)).toBeNull();
@@ -212,11 +213,15 @@ test("ST-28 キャンセル: 未保存の下書きは残らず slug は生成前
 test("ST-29 画像だけのセッションで「ログを生成」すると、AI を使わずに空の下書きが開き、候補の一覧は何も選ばれていない", async ({ page, request }, testInfo) => {
   const session = await newSession(request, "ST-29");
   await sendMedia(page, session, ["photo-11.jpg"]);
+  // AI を呼ばないことの確かめ: 「ログを生成」（/api/log）を OpenAI の鍵が無効なサーバー（3103）に送る。
+  // AI を呼べばそこで失敗するので、200 で空の下書きが返れば AI を呼んでいない。
+  const unroute = await forwardTo(page, /^\/api\/log$/, BAD_OPENAI_URL);
   const gen = await generate(page);
+  await unroute();
   expect(gen.status).toBe(200);
   expect(gen.data.aiUsed).toBe(false);
   expect(gen.data.suggestion).toBeNull();
-  note(testInfo, "AI の呼び出しは、/api/log の応答の aiUsed が false（AI を呼ばない分岐）であることで確かめた（サーバーのログは見ていない）。");
+  note(testInfo, "/api/log を OpenAI の鍵が無効なサーバー（3103）に送っても 200 で空の下書きが返った（aiUsed: false）ことで、AI を呼んでいないことを確かめた。");
   const dialog = draftDialog(page);
   await waitCandidates(dialog);
   await expect(titleInput(dialog)).toHaveValue("");
