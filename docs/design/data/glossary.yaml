@@ -66,9 +66,9 @@ terms:
       - term: メディア
         difference: サイト側（記事の media）の言い方で、画像と動画の両方を含む。Worktable の中では画像・動画と呼ぶ。
       - term: メディアを追加
-        difference: 画面の「メディアを追加」は、Google Drive から記事に画像を足す前からの機能（R-31 でなくす予定）。Worktable に入れた画像・動画とは別。
+        difference: 第2段より前の「メディアを追加」は、Google Drive から記事に画像を足す機能だった（R-31 でなくした）。Worktable に入れた画像・動画とは別。
       - term: 記事の media
-        difference: 記事ファイルの media 欄は、記事に載せる画像・動画。第2段で、メッセージの画像・動画から選んで書く（予定）。
+        difference: 記事ファイルの media 欄は、記事に載せる画像・動画。下書き画面で、セッションの画像・動画から選んで書く（R-28、R-30）。
 
   - term: サムネイル
     meaning: 画像・動画の小さい絵。会話と一覧ではこれだけを読み込む。画像はサーバーで、動画は画面（ブラウザ）で作る。
@@ -163,7 +163,7 @@ terms:
         difference: これまでの設計の文書での旧い呼び方。カテゴリのコンテキストと同じもの。
 
   - term: slug
-    meaning: ログ（記事）の名前。ファイル名と URL に使う。形式は「系統名-3桁の番号」（例 aroha-001。R-24）。今は画面で手入力し、決まっていないセッションでは空文字。第2段で、下書き画面の系統の候補から選べるようになり、番号はプログラムが振る（予定。要件 worktable-media-publish-stage2 の R-23〜R-25）。ログ種別が違っても同じ slug は1つだけ（サイトの URL が /logs/<slug> のため。R-43）。
+    meaning: ログ（記事）の名前。ファイル名と URL に使う。形式は「系統名-3桁の番号」（例 aroha-001。R-24）。画面上部で手入力するか、下書き画面の系統の候補から選び、番号はプログラムが振る（要件 worktable-media-publish-stage2 の R-23〜R-25）。決まっていないセッションでは空文字。登録を始めた後は変えられない（R-27）。ログ種別が違っても同じ slug は1つだけ（サイトの URL が /logs/<slug> のため。R-43）。
     ui: [slug]
     docs: [slug]
     code: [slug]
@@ -172,22 +172,22 @@ terms:
         difference: slug の末尾の「-3桁の番号」を除いた部分が系統。
 
   - term: 系統
-    meaning: slug の末尾の「-3桁の番号」を除いた部分。同じものの続きの記事は同じ系統になる（例 aroha-001、aroha-002）。焙煎は baisen に固定。第2段で、下書き画面に系統の候補の一覧（同じログ種別の系統、次の番号つき）を出し、AI の提案（既存の系統のどれかか、新しい系統の英字の名前）を初めから選んだ状態にする（予定。要件 worktable-media-publish-stage2 の R-23〜R-26）。
+    meaning: slug の末尾の「-3桁の番号」を除いた部分。英小文字で始まり、英小文字・数字・ハイフンだけ（記事の export 名が数字で始まらないため）。同じものの続きの記事は同じ系統になる（例 aroha-001、aroha-002）。焙煎は baisen に固定。下書き画面に系統の候補の一覧（同じログ種別の系統、次の番号つき）を出し、AI の提案（既存の系統のどれかか、新しい系統の英字の名前）を初めから選んだ状態にする（要件 worktable-media-publish-stage2 の R-23〜R-26）。
     docs: [系統]
     confusable:
       - term: カテゴリ
         difference: カテゴリは決まった分け方。系統は記事の続きもの（同じ作品・同じ豆など）のまとまり。
 
   - term: 下書き
-    meaning: ログを生成してから、サイトに登録する前に確認・直しをする中身。今は画面で持つだけで保存しない。第2段でセッションごとに1つ、「登録」を押したときに保存し、「下書きを開く」で開き直せるようになる（予定。要件 worktable-media-publish-stage2 の R-21、R-22、R-36）。
+    meaning: ログを生成してから、サイトに登録する前に確認・直しをする中身。セッションごとに1つ、「登録」を押したときに保存し、「下書きを開く」で開き直せる（要件 worktable-media-publish-stage2 の R-21、R-22、R-36）。それより前の変更は画面だけが持つ。
     ui: [ログ内容の確認・編集]
     docs: [下書き]
     code: [logDraft, draft]
     table: log_drafts
 
   - term: 登録
-    meaning: 画面の「サイトに登録」で行うこと。セッションの下書きからログのファイルを作り、PC にあるサイトのリポジトリ（mountain-book-dyeshop。PC で worktable と同じ場所に並べて置いている）のフォルダに書き込む。ローカルでだけできる。push とデプロイは本人が行う。第2段で、本番とローカルのどちらからも、GitHub のサイトのリポジトリの登録先ブランチに直接コミットするようになり、push は要らなくなる（main へのコミットでサイトが自動でデプロイされる。予定。要件 worktable-media-publish-stage2 の R-48）。
-    ui: [サイトに登録, 登録]
+    meaning: 下書き画面の「登録」で行うこと。下書きを保存してから、ログのファイルを作り、本番とローカルのどちらからも、GitHub のサイトのリポジトリ（mountain-book-dyeshop）の登録先ブランチに直接コミットする。main へのコミットでサイトが自動でデプロイされるので、push は要らない（要件 worktable-media-publish-stage2 の R-48）。
+    ui: [登録, サイトに登録]
     docs: [登録, サイト登録]
     code: [register-log, /api/register-log]
     confusable:
@@ -196,12 +196,12 @@ terms:
       - term: TODO の登録
         difference: TODO の画面の「登録」ボタンは、チケットを保存すること。サイトへの登録とは別。
       - term: 登録履歴
-        difference: 登録履歴は、セッションごとに登録の今の状態を残すテーブル（第2段の予定）。
+        difference: 登録履歴は、セッションごとに登録の今の状態を残すテーブル。
       - term: 登録先ブランチ
-        difference: 登録は、登録先ブランチにコミットすること（第2段の予定）。
+        difference: 登録は、登録先ブランチにコミットすること。
 
   - term: 登録履歴
-    meaning: セッションごとに1つ、どの slug でサイトに登録したか、登録がどこまで進んだか（途中・済み）と、最後に登録したときに書いた記事ファイルの中身と画像・動画を残すもの（第2段の予定。要件 worktable-media-publish-stage2）。手直しの検出（R-33）、画像・動画つきで登録したかの判断（R-34）、記事に書いた画像・動画の削除の制限（R-20）、途中の失敗からの仕上げ（R-42）、同じ slug の重複を防ぐ（R-43）に使う。登録のたびの履歴は残さない（それはサイトのリポジトリのコミット履歴に残る）。
+    meaning: セッションごとに1つ、どの slug でサイトに登録したか、登録がどこまで進んだか（途中・済み）と、最後に登録したときに書いた記事ファイルの中身と画像・動画を残すもの（要件 worktable-media-publish-stage2）。手直しの検出（R-33）、画像・動画つきで登録したかの判断（R-34）、記事に書いた画像・動画の削除の制限（R-20）、途中の失敗からの仕上げ（R-42）、同じ slug の重複を防ぐ（R-43）に使う。登録のたびの履歴は残さない（それはサイトのリポジトリのコミット履歴に残る）。
     docs: [登録の記録, 登録履歴]
     table: log_registrations
     confusable:
@@ -209,12 +209,12 @@ terms:
         difference: これまでの設計の文書での旧い呼び方。登録履歴と同じもの。
 
   - term: 登録先ブランチ
-    meaning: 登録でコミットする、GitHub のサイトのリポジトリ（mountain-book-dyeshop）のブランチ。本番は main で、main へのコミットでサイトが自動でデプロイされる。テストではテスト用のブランチにして、サイトの本番に出さない（第2段の予定。要件 worktable-media-publish-stage2 の R-48、NF-17）。
+    meaning: 登録でコミットする、GitHub のサイトのリポジトリ（mountain-book-dyeshop）のブランチ。本番は main で、main へのコミットでサイトが自動でデプロイされる。テストではテスト用のブランチにして、サイトの本番に出さない（要件 worktable-media-publish-stage2 の R-48、NF-17）。
     docs: [登録先ブランチ]
     code: [SITE_GITHUB_BRANCH]
     confusable:
       - term: PC のサイトのリポジトリ
-        difference: 第2段の登録は PC のフォルダ（../mountain-book-dyeshop）には書かない。PC のリポジトリは、本人が pull するまで古いまま。
+        difference: 登録は PC のフォルダ（../mountain-book-dyeshop）には書かない。PC のリポジトリは、本人が pull するまで古いまま。
 
   - term: TODO
     meaning: やることの1件。TODO の画面（/todos）で一覧・追加・状態の変更をする。メッセージの「TODOを作成」から AI で案を作って追加することもできる。

@@ -19,6 +19,17 @@ export const LOCAL_START_PORT = 3102;
 // 2つ目のサーバーで使う、わざと間違えた R2 のシークレットアクセスキー（本物ではない）
 export const WRONG_R2_SECRET = "E2E-WRONG-SECRET-0000000000000000000000000000000000";
 
+// 第2段（worktable-media-publish-stage2）の失敗の再現に使うサーバー（どれも本物ではない値を入れる）
+export const BAD_OPENAI_PORT = 3103; // OpenAI の鍵を無効にしたもの
+export const BAD_GITHUB_PORT = 3104; // サイトのリポジトリに書くための GitHub のトークンを無効にしたもの
+export const BAD_DB_PORT = 3105; // DB の接続先のパスワードを間違えたもの（DB に接続できない）
+export const BAD_OPENAI_URL = `http://127.0.0.1:${BAD_OPENAI_PORT}`;
+export const BAD_GITHUB_URL = `http://127.0.0.1:${BAD_GITHUB_PORT}`;
+export const BAD_DB_URL = `http://127.0.0.1:${BAD_DB_PORT}`;
+export const WRONG_OPENAI_KEY = "sk-E2E-WRONG-KEY-000000000000000000000000000000000000";
+export const WRONG_GITHUB_TOKEN = "github_pat_E2E_WRONG_TOKEN_0000000000000000000000000000000000000000";
+export const STAGE2_PORTS = [BAD_OPENAI_PORT, BAD_GITHUB_PORT, BAD_DB_PORT];
+
 let cached = null;
 export function env() {
   if (cached) return cached;

@@ -238,4 +238,106 @@
   "data_type": "timestamp with time zone",
   "is_nullable": "NO",
   "column_default": "now()"
+}, {
+  "table_name": "log_drafts",
+  "column_name": "session_id",
+  "data_type": "bigint",
+  "is_nullable": "NO",
+  "column_default": null
+}, {
+  "table_name": "log_drafts",
+  "column_name": "draft",
+  "data_type": "jsonb",
+  "is_nullable": "NO",
+  "column_default": null
+}, {
+  "table_name": "log_drafts",
+  "column_name": "media_ids",
+  "data_type": "jsonb",
+  "is_nullable": "NO",
+  "column_default": "'[]'::jsonb"
+}, {
+  "table_name": "log_drafts",
+  "column_name": "series_kind",
+  "data_type": "text",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_drafts",
+  "column_name": "saved_at",
+  "data_type": "timestamp with time zone",
+  "is_nullable": "NO",
+  "column_default": "now()"
+}, {
+  "table_name": "log_registrations",
+  "column_name": "session_id",
+  "data_type": "bigint",
+  "is_nullable": "NO",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "log_type",
+  "data_type": "text",
+  "is_nullable": "NO",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "slug",
+  "data_type": "text",
+  "is_nullable": "NO",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "status",
+  "data_type": "text",
+  "is_nullable": "NO",
+  "column_default": "'pending'::text"
+}, {
+  "table_name": "log_registrations",
+  "column_name": "pending_file",
+  "data_type": "text",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "pending_media_ids",
+  "data_type": "jsonb",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "file_content",
+  "data_type": "text",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "media_ids",
+  "data_type": "jsonb",
+  "is_nullable": "NO",
+  "column_default": "'[]'::jsonb"
+}, {
+  "table_name": "log_registrations",
+  "column_name": "has_registered_media",
+  "data_type": "boolean",
+  "is_nullable": "NO",
+  "column_default": "false"
+}, {
+  "table_name": "log_registrations",
+  "column_name": "commit_sha",
+  "data_type": "text",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "registered_at",
+  "data_type": "timestamp with time zone",
+  "is_nullable": "YES",
+  "column_default": null
+}, {
+  "table_name": "log_registrations",
+  "column_name": "updated_at",
+  "data_type": "timestamp with time zone",
+  "is_nullable": "NO",
+  "column_default": "now()"
 }]

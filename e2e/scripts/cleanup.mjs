@@ -45,7 +45,7 @@ export async function buildPlan() {
     }
   }
 
-  const plan = { mediaRows: [], r2: [], messages: [], sessions: [], autoSessions: [], skipped: [], unlisted: [] };
+  const plan = { mediaRows: [], r2: [], messages: [], sessions: [], autoSessions: [], drafts: [], registrations: [], skipped: [], unlisted: [] };
   const r2Seen = new Set();
   const addR2 = async (bucket, key, why) => {
     if (!key || r2Seen.has(`${bucket}:${key}`)) return;
@@ -135,6 +135,11 @@ export async function buildPlan() {
       continue;
     }
     (autoTitle ? plan.autoSessions : plan.sessions).push({ id, title: row.title });
+    // 第2段: その作業の下書き（log_drafts）と登録履歴（log_registrations）は、作業の ID の完全一致で消す
+    const drafts = await sql`SELECT session_id FROM log_drafts WHERE session_id = ${id}`;
+    if (drafts.length) plan.drafts.push({ sessionId: id });
+    const regs = await sql`SELECT session_id, slug, status FROM log_registrations WHERE session_id = ${id}`;
+    for (const r of regs) plan.registrations.push({ sessionId: id, slug: r.slug, status: r.status });
   }
 
   // 報告だけ: 台帳にない [E2E-PW] の作業（ここで見るだけで、消さない）
@@ -152,6 +157,10 @@ export function formatPlan(plan) {
   for (const m of plan.mediaRows) lines.push(`  id=${m.id} status=${m.status} message_id=${m.messageId ?? "-"}`);
   lines.push(`messages の行（${plan.messages.length}）`);
   for (const m of plan.messages) lines.push(`  id=${m.id} session_id=${m.sessionId}`);
+  lines.push(`log_drafts の行（${(plan.drafts ?? []).length}）`);
+  for (const d of plan.drafts ?? []) lines.push(`  session_id=${d.sessionId}`);
+  lines.push(`log_registrations の行（${(plan.registrations ?? []).length}）`);
+  for (const r of plan.registrations ?? []) lines.push(`  session_id=${r.sessionId} slug=${r.slug} status=${r.status}`);
   lines.push(`sessions の行（${plan.sessions.length}）`);
   for (const s of plan.sessions) lines.push(`  id=${s.id} ${s.title}`);
   if (plan.autoSessions.length) {
@@ -180,6 +189,13 @@ export async function executePlan(plan) {
   }
   for (const m of plan.messages) {
     try { await sql`DELETE FROM messages WHERE id = ${m.id} AND session_id = ${m.sessionId}`; } catch (error) { errors.push(`messages ${m.id}: ${error.message}`); }
+  }
+  // 下書きと登録履歴は作業を参照しているので、作業より先に消す（作業の ID の完全一致）
+  for (const d of plan.drafts ?? []) {
+    try { await sql`DELETE FROM log_drafts WHERE session_id = ${d.sessionId}`; } catch (error) { errors.push(`log_drafts ${d.sessionId}: ${error.message}`); }
+  }
+  for (const r of plan.registrations ?? []) {
+    try { await sql`DELETE FROM log_registrations WHERE session_id = ${r.sessionId} AND slug = ${r.slug}`; } catch (error) { errors.push(`log_registrations ${r.sessionId}: ${error.message}`); }
   }
   for (const s of [...plan.sessions, ...(plan.autoSessions ?? [])]) {
     try { await sql`DELETE FROM sessions WHERE id = ${s.id} AND title = ${s.title}`; } catch (error) { errors.push(`sessions ${s.id}: ${error.message}`); }
@@ -223,7 +239,7 @@ export async function cleanup({ yes = false, quiet = false } = {}) {
 
   // 消し終わったか確かめ、残りがなければ台帳を保管に回す
   const after = await buildPlan();
-  const remaining = after.r2.length + after.mediaRows.length + after.messages.length + after.sessions.length + after.autoSessions.length;
+  const remaining = after.r2.length + after.mediaRows.length + after.messages.length + after.sessions.length + after.autoSessions.length + after.drafts.length + after.registrations.length;
   if (errors.length === 0 && remaining === 0) {
     renameSync(LEDGER_FILE, path.join(STATE_DIR, `ledger-done-${Date.now()}.jsonl`));
     console.log("\n後始末が終わりました（台帳は保管に回しました）。");
@@ -231,7 +247,7 @@ export async function cleanup({ yes = false, quiet = false } = {}) {
     console.log(`\n消せなかったもの: ${errors.length} 件、残り: ${remaining} 件。台帳は残しています。`);
     for (const e of errors) console.log(`  ${e}`);
   }
-  if (after.skipped.length || after.unlisted.length) console.log(formatPlan({ ...after, r2: [], mediaRows: [], messages: [], sessions: [], autoSessions: [] }));
+  if (after.skipped.length || after.unlisted.length) console.log(formatPlan({ ...after, r2: [], mediaRows: [], messages: [], sessions: [], autoSessions: [], drafts: [], registrations: [] }));
   return { executed: true, errors, waiting };
 }
 

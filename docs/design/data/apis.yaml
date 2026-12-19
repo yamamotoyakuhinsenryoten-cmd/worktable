@@ -1,22 +1,6 @@
 # API一覧。1件 = 1つのパスの1つのメソッド。app/api/ のコードと完全に一致させる（npm run design:check が確かめる）。
 # 言葉は用語一覧（glossary.yaml）にそろえる。分からないことは「要確認: 」で始める（YAML では引用符で囲む）。書き方の決まりは docs/design/README.md。
 apis:
-  - path: /api/add-log-media
-    method: POST
-    label: メディアを追加
-    description: slug と同じ名前の Google Drive のフォルダから画像・動画を読み、画像は JPEG に変換して R2 に置き、登録済みのログのファイルの media 欄に書き足す。
-    callers: [main]
-    environment: local
-    reads: [google-drive, site-files]
-    writes: [r2, site-files]
-    interfaces: [google-drive, r2, site-files]
-    status: deprecated
-    deprecated_reason: 第2段で、画像・動画を Worktable から直接記事に使うようになり、使わなくなる（R-31）
-    planned_change: 消す。「メディアを追加」のボタンもなくなる（R-31）。
-    planned_for: worktable-media-publish-stage2
-    notes:
-      - ログのファイルがサイトのリポジトリにないと断る（404）。同じログへの同時の追加も断る（409）。
-
   - path: /api/chat
     method: POST
     label: 話す
@@ -54,26 +38,23 @@ apis:
   - path: /api/log
     method: POST
     label: ログを生成
-    description: セッションのメッセージとログ種別、slug を受け取り、AI にログの下書きを作らせて返す。保存はしない（画面が下書きを開く）。
-    callers: [main]
+    description: セッションのメッセージとログ種別、slug（手入力していなければ空）を受け取り、AI にログの下書きを作らせて返す。slug が空なら、登録先ブランチの既存の系統名を AI に渡し、既存の系統のどれかか新しい系統の英字の名前を1つ提案させて、下書きと一緒に返す（焙煎は baisen に固定。R-23）。登録先ブランチが読めないときや提案が使えないときも、下書きは返す（R-26）。テキストのあるメッセージがなければ AI を呼ばずに空の下書きを返す（R-39）。保存はしない（保存は「登録」のとき）。
+    callers: [main, log-draft]
     environment: both
-    interfaces: [openai]
+    reads: [site-files]
+    interfaces: [openai, site-files]
     status: current
-    planned_change: slug がなくても生成できる。AI に、既存の系統のどれかか、新しい系統の英字の名前を1つ提案させ、下書きと一緒に返す（焙煎は baisen に固定。手入力済みの slug はそのまま使う。R-23）。提案に失敗しても下書きは返す（R-26）。テキストのあるメッセージがなければ AI を呼ばずに空の下書きを返す（R-39）。下書きは保存しない（保存は「登録」のとき）。
-    planned_for: worktable-media-publish-stage2
 
   - path: /api/media/[id]
     method: DELETE
     label: 画像・動画を消す
-    description: 画像・動画を1つ消す。R2 のファイルを先に消し、消せたら行を消す。テキストが空で、画像・動画がなくなったメッセージは、メッセージごと消す（R-19、R-41）。
+    description: 画像・動画を1つ消す。登録履歴（log_registrations）で、最後に仕上がった登録で記事に書いたものと、途中の登録で書く予定のものは断る（409。R-20、R-42）。R2 のファイルを先に消し、消せたら行を消し、下書き（log_drafts）の選択からも外す。テキストが空で、画像・動画がなくなったメッセージは、メッセージごと消す（R-19、R-41）。
     callers: [media-viewer]
     environment: both
-    reads: [message_media, messages]
-    writes: [message_media, messages, r2]
+    reads: [message_media, messages, log_registrations]
+    writes: [message_media, messages, log_drafts, r2]
     interfaces: [r2]
     status: current
-    planned_change: 登録履歴（log_registrations）で、最後に仕上がった登録で記事に書いたもの（media_ids）と、途中の登録で書く予定のもの（pending_media_ids）は断る（R-20、R-42）。消したものは、下書き（log_drafts）の選択からも外す（R-18）。reads に log_registrations、writes に log_drafts が加わる。
-    planned_for: worktable-media-publish-stage2
 
   - path: /api/media/failures
     method: POST
@@ -129,15 +110,13 @@ apis:
   - path: /api/register-log
     method: POST
     label: 登録
-    description: 下書きからログのファイルを作り、PC にあるサイトのリポジトリの data/logs/ に書く。ログの一覧（index.ts）にも足す。同じ slug のファイルがあるときは、上書きしてよいと言われるまで書かない（409）。
+    description: 画面が先に下書きを保存し（下書きを保存の API）、同じ下書きと画像・動画の選択を送る。それから記事ファイルを作り、GitHub のサイトのリポジトリの登録先ブランチに、記事ファイルと index.ts を1つのコミットで書く（R-48）。記事の media に、選んだ画像・動画を掲載順に書く（R-30、R-34）。上書き、手で直された記事（R-33）、media の置き換えと空にすること（R-34）は、確認されていなければ 409 で確認の種類を返し、コミットしない（R-50）。別のセッションが登録した slug は断る（R-43）。登録履歴を、コミットの前に途中（pending）で書き、コミットの後に済み（done）にする。コミットの前に失敗したら登録履歴を戻す。ブランチを進める呼び出しの応答が分からない（時間切れ、接続断、5xx）ときは、コミットされたか分からないので登録履歴を途中のまま残す。コミットの後で仕上げに失敗したら取り消さない。どちらも、押し直すと登録先ブランチの中身と照らして仕上げ、今回の下書きが仕上げた中身と違えば、続けて普通の登録に進む（R-42）。登録先ブランチが途中で進んでいたら、確かめをやり直して1回だけやり直す（R-49）。
     callers: [log-draft]
-    environment: local
-    reads: [site-files]
-    writes: [site-files]
+    environment: both
+    reads: [site-files, log_registrations, message_media]
+    writes: [site-files, log_registrations]
     interfaces: [site-files]
     status: current
-    planned_change: 「登録」を押した時点の下書きを先に保存し（R-21、R-40）、PC のフォルダではなく、GitHub のサイトのリポジトリの登録先ブランチに、記事ファイルと index.ts を1つのコミットで書く（R-48）。本番とローカルの両方で使える（environment が both に）。記事の media に選んだ画像・動画を掲載順に書く（R-30、R-34）。手で直された記事の確認（R-33）、slug の重複の防止（R-43）、確認でキャンセルしたらコミットしない（R-50）。登録履歴を、コミットの前に途中（pending）で書き、コミットの後に済み（done）にする。コミットの後で仕上げに失敗したら取り消さず、押し直しで仕上げる（R-42）。登録先ブランチが途中で進んでいたら、確かめをやり直して1回だけやり直す（R-49）。reads・writes に log_drafts、log_registrations、message_media が加わる。
-    planned_for: worktable-media-publish-stage2
 
   - path: /api/sessions
     method: GET
@@ -160,13 +139,12 @@ apis:
   - path: /api/sessions/[id]
     method: PATCH
     label: セッションを直す
-    description: セッションの名前、ログ種別、slug、ログを生成した印のうち、送られたものを直す。
+    description: セッションの名前、ログ種別、slug、ログを生成した印のうち、送られたものを直す。登録を始めた後（登録履歴があるセッション）は、slug とログ種別の変更を断る（409。R-27、R-42）。
     callers: [main]
     environment: both
+    reads: [log_registrations]
     writes: [sessions]
     status: current
-    planned_change: 登録を始めた後（登録履歴があるセッション）は、slug とログ種別の変更を断る（R-27、R-42）。reads に log_registrations が加わる。
-    planned_for: worktable-media-publish-stage2
 
   - path: /api/sessions/[id]/messages
     method: GET
@@ -184,8 +162,7 @@ apis:
     callers: [main, log-draft]
     environment: both
     reads: [log_drafts, log_registrations]
-    status: planned
-    planned_for: worktable-media-publish-stage2
+    status: current
 
   - path: /api/sessions/[id]/draft
     method: PUT
@@ -195,8 +172,7 @@ apis:
     environment: both
     reads: [log_registrations]
     writes: [log_drafts, sessions]
-    status: planned
-    planned_for: worktable-media-publish-stage2
+    status: current
 
   - path: /api/log-series
     method: GET
@@ -206,8 +182,7 @@ apis:
     environment: both
     reads: [site-files]
     interfaces: [site-files]
-    status: planned
-    planned_for: worktable-media-publish-stage2
+    status: current
 
   - path: /api/todos
     method: GET

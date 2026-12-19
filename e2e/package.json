@@ -6,7 +6,9 @@
     "test": "node scripts/run.mjs",
     "cleanup": "node scripts/cleanup.mjs",
     "generate": "node scripts/generate-fixtures.mjs",
-    "writeback": "python scripts/writeback.py"
+    "writeback": "python scripts/writeback.py",
+    "test:stage2": "node scripts/run.mjs --config playwright.stage2.config.mjs",
+    "writeback:stage2": "python scripts/writeback.py --xlsx docs/systemtest/worktable-media-publish-stage2-st.xlsx --results test-results/results-stage2.json --spec-dir specs-stage2 --manual e2e/specs-stage2/manual-cases.json --append-note"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

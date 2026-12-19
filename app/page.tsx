@@ -4,6 +4,9 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import TodoCreateDialog from "@/app/todos/todo-create-dialog";
 import { AttachmentTray, MediaViewer, MessageMediaGrid, SessionMediaPanel, type Attachment, type MediaItem } from "@/app/components/media";
+import { MediaPicker, SeriesPicker, type SeriesKind } from "@/app/components/log-draft";
+import type { RegistrationConfirmation } from "@/lib/log-article";
+import { confirmationMessage, draftFingerprint, withAutoSelectedSlug } from "@/lib/log-draft-ui";
 import { parseChatSources, type ChatSource } from "@/lib/chat-sources";
 import { planSend, sendBlockReason, THUMB_FAILED_MESSAGE, type ComposeRequest } from "@/lib/media-compose";
 import { selectAttachments } from "@/lib/media-limits";
@@ -53,8 +56,16 @@ type Session = {
   title: string;
   logType: "work" | "experience" | "development";
   slug: string;
+  // DB に保存されている slug（一度も保存していない下書きをキャンセルしたら、これに戻す）
+  persistedSlug: string;
   logGenerated: boolean;
   messages: Message[];
+};
+
+// セッションごとの、保存済みの下書きの有無と登録の状態
+type DraftStatus = {
+  hasDraft: boolean;
+  registration: { status: "pending" | "done"; slug: string; logType: LogType } | null;
 };
 
 type CategoryResult = {
@@ -129,9 +140,21 @@ export default function Home() {
   const [isGeneratingLog, setIsGeneratingLog] = useState(false);
   const [logDraft, setLogDraft] = useState<LogDraft | null>(null);
   const [isRegisteringLog, setIsRegisteringLog] = useState(false);
+  // 登録中の印（状態が画面に反映される前の二重押しも止める）
+  const registeringRef = useRef(false);
   const [registrationMessage, setRegistrationMessage] = useState("");
-  const [isAddingMedia, setIsAddingMedia] = useState(false);
-  const [mediaMessage, setMediaMessage] = useState("");
+  // 下書き画面の、記事に載せる画像・動画の選択（掲載順）、系統の区別、AI の提案
+  const [draftMediaIds, setDraftMediaIds] = useState<number[]>([]);
+  const [draftSeriesKind, setDraftSeriesKind] = useState<SeriesKind | null>(null);
+  const [draftSuggestion, setDraftSuggestion] = useState<string | null>(null);
+  // 開いたとき（または最後に保存したとき）の中身。キャンセルで確認を出すかを決める
+  const [draftBaseline, setDraftBaseline] = useState("");
+  const [draftEverSaved, setDraftEverSaved] = useState(false);
+  const [isRegeneratingLog, setIsRegeneratingLog] = useState(false);
+  const [isOpeningDraft, setIsOpeningDraft] = useState(false);
+  const [draftStatuses, setDraftStatuses] = useState<Record<number, DraftStatus>>({});
+  // 下書きの有無を読めなかったセッション（「もう一度読む」を出す）
+  const [draftStatusErrors, setDraftStatusErrors] = useState<Record<number, boolean>>({});
   const [isPostingInstagram, setIsPostingInstagram] = useState(false);
   const [instagramMessage, setInstagramMessage] = useState("");
   const sessionActionRunningRef = useRef(false);
@@ -273,6 +296,7 @@ export default function Home() {
             title: session.title,
             logType: session.log_type,
             slug: session.slug,
+            persistedSlug: session.slug,
             logGenerated: session.log_generated,
             messages: [],
           }),
@@ -401,6 +425,7 @@ export default function Home() {
       title: data.session.title,
       logType: data.session.log_type,
       slug: data.session.slug,
+      persistedSlug: data.session.slug,
       logGenerated: data.session.log_generated,
       messages: [],
     };
@@ -548,6 +573,7 @@ export default function Home() {
             title: result.session.title,
             logType: result.session.log_type,
             slug: result.session.slug,
+            persistedSlug: result.session.slug,
             logGenerated: result.session.log_generated,
             messages: [],
           }, ...current];
@@ -957,6 +983,49 @@ export default function Home() {
     }
   };
 
+  // セッションの保存済みの下書きの有無と、登録の状態を読む
+  const loadDraftStatus = async (sessionId: number) => {
+    try {
+      const response = await fetch(`/api/sessions/${sessionId}/draft`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? "下書きを読めませんでした");
+      setDraftStatuses((current) => ({ ...current, [sessionId]: { hasDraft: data.draft !== null, registration: data.registration ?? null } }));
+      setDraftStatusErrors((current) => ({ ...current, [sessionId]: false }));
+      return data as { draft: { draft: LogDraft; mediaIds: number[]; seriesKind: SeriesKind | null } | null; registration: DraftStatus["registration"] };
+    } catch (error) {
+      console.error(error);
+      setDraftStatusErrors((current) => ({ ...current, [sessionId]: true }));
+      return null;
+    }
+  };
+
+  useEffect(() => {
+    if (activeSessionId === null) return;
+    void loadDraftStatus(activeSessionId);
+  }, [activeSessionId]);
+
+  const activeDraftStatus = activeSessionId === null ? undefined : draftStatuses[activeSessionId];
+  // 登録を始めた後は、slug とログ種別を変えられない
+  const isRegistrationLocked = !!activeDraftStatus?.registration;
+
+  /** 下書き画面を、渡した中身で開く（開いた時点の中身を、変更の比べる元にする） */
+  const openDraftEditor = (draft: LogDraft, mediaIds: number[], seriesKind: SeriesKind | null, suggestion: string | null, everSaved: boolean) => {
+    setLogDraft(draft);
+    setDraftMediaIds(mediaIds);
+    setDraftSeriesKind(seriesKind);
+    setDraftSuggestion(suggestion);
+    setDraftBaseline(draftFingerprint({ draft, mediaIds, seriesKind }));
+    setDraftEverSaved(everSaved);
+  };
+
+  const closeDraftEditor = () => {
+    setLogDraft(null);
+    setDraftMediaIds([]);
+    setDraftSeriesKind(null);
+    setDraftSuggestion(null);
+    setDraftBaseline("");
+  };
+
   //ログ生成
   const handleGenerateLog = async () => {
     if (!activeSession || isGeneratingLog) return;
@@ -966,7 +1035,7 @@ export default function Home() {
     setRegistrationMessage("");
 
     try {
-      // まずログを生成
+      // 下書きは作るだけで、保存は「登録」のとき
       const response = await fetch("/api/log", {
         method: "POST",
         headers: {
@@ -987,16 +1056,13 @@ export default function Home() {
 
       if (!data.draft || typeof data.draft !== "object") throw new Error("AIの応答にログデータがありません");
 
-      // Sessionの最新状態をDBに保存
+      // ログを生成した印だけを保存する（slug とログ種別は「登録」で保存する）
       const updateResponse = await fetch(`/api/sessions/${activeSession.id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          title: activeSession.title,
-          logType: activeSession.logType,
-          slug: activeSession.slug,
           logGenerated: true,
         }),
       });
@@ -1018,7 +1084,7 @@ export default function Home() {
             : session,
         ),
       );
-      setLogDraft(data.draft as LogDraft);
+      openDraftEditor(data.draft as LogDraft, [], null, data.suggestion?.series ?? null, false);
     } catch (error) {
       console.error(error);
 
@@ -1028,86 +1094,118 @@ export default function Home() {
     }
   };
 
-  // ログをサイトに登録
-  const handleRegisterLog = async () => {
-    if (!logDraft || isRegisteringLog) return;
+  // 保存済みの下書きを、AI を使わずに開く
+  const handleOpenDraft = async () => {
+    if (!activeSession || isOpeningDraft) return;
+    setIsOpeningDraft(true);
+    setRegistrationMessage("");
+    const data = await loadDraftStatus(activeSession.id);
+    setIsOpeningDraft(false);
+    if (!data?.draft) {
+      setRegistrationMessage("下書きを読めませんでした。もう一度押してください");
+      return;
+    }
+    // 消された画像・動画は、消したときに DB の選択からも外れている
+    openDraftEditor(data.draft.draft, data.draft.mediaIds, data.draft.seriesKind, null, true);
+  };
 
+  // AI でテキストだけを作り直す（画像・動画の選択と順番、slug は残す）
+  const handleRegenerateLog = async () => {
+    if (!activeSession || !logDraft || isRegeneratingLog) return;
+    if (!window.confirm("AI でテキストを作り直します。今の下書きのテキストは置き換わります（写真・動画の選択と slug は残ります）。よろしいですか？")) return;
+    setIsRegeneratingLog(true);
+    setRegistrationMessage("");
+    try {
+      const response = await fetch("/api/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: textMessagesForAI(activeSession.messages), logType: logDraft.type, slug: logDraft.slug }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error ?? "ログの作り直しに失敗しました");
+      if (!data.draft || typeof data.draft !== "object") throw new Error("AIの応答にログデータがありません");
+      setLogDraft({ ...(data.draft as LogDraft), slug: logDraft.slug });
+      if (logDraft.slug === "" && data.suggestion?.series) setDraftSuggestion(data.suggestion.series);
+    } catch (error) {
+      setRegistrationMessage(`作り直せませんでした（下書きは変わっていません）：${error instanceof Error ? error.message : "不明なエラー"}`);
+    } finally {
+      setIsRegeneratingLog(false);
+    }
+  };
+
+  // 下書き画面を閉じる（最後の保存より後の変更は捨てる）
+  const handleCancelDraft = () => {
+    if (!logDraft || !activeSession) return;
+    const changed = draftFingerprint({ draft: logDraft, mediaIds: draftMediaIds, seriesKind: draftSeriesKind }) !== draftBaseline;
+    if (changed && !window.confirm("保存していない変更を捨てて閉じますか？")) return;
+    // 一度も保存していなければ、セッションの slug を生成前（保存されていた値）に戻す
+    if (!draftEverSaved) {
+      setSessions((current) => current.map((session) => session.id === activeSession.id ? { ...session, slug: session.persistedSlug } : session));
+    }
+    setRegistrationMessage("");
+    closeDraftEditor();
+  };
+
+  // ログをサイトに登録（下書きを保存してから、登録先ブランチにコミットする）
+  const handleRegisterLog = async () => {
+    if (!logDraft || !activeSession || isRegisteringLog || registeringRef.current) return;
+    if (logDraft.slug === "") {
+      setRegistrationMessage("slug を選んでください（系統の候補から選ぶか、新しい系統の名前を入れてください）");
+      return;
+    }
+
+    registeringRef.current = true;
     setIsRegisteringLog(true);
     setRegistrationMessage("");
+    const sessionId = activeSession.id;
+    const draft = logDraft;
+    const mediaIds = draftMediaIds;
 
     try {
-      const register = (overwrite: boolean) => fetch("/api/register-log", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          draft: logDraft,
-          overwrite,
-        }),
+      // 1. 押した時点の下書きを保存する（失敗したら登録しない）
+      const saveResponse = await fetch(`/api/sessions/${sessionId}/draft`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draft, mediaIds, seriesKind: draftSeriesKind }),
       });
+      const saveData = await saveResponse.json().catch(() => ({}));
+      if (!saveResponse.ok) throw new Error(`下書きを保存できませんでした（サイトには登録していません）：${saveData.error ?? "不明なエラー"}`);
+      setDraftBaseline(draftFingerprint({ draft, mediaIds, seriesKind: draftSeriesKind }));
+      setDraftEverSaved(true);
+      setSessions((current) => current.map((session) => session.id === sessionId ? { ...session, slug: draft.slug, persistedSlug: draft.slug, logType: draft.type } : session));
+      setDraftStatuses((current) => ({ ...current, [sessionId]: { hasDraft: true, registration: current[sessionId]?.registration ?? null } }));
 
-      let response = await register(false);
-      let data = await response.json();
-      if (response.status === 409 && data.conflict && window.confirm(`${logDraft.slug}.ts はすでに存在します。上書きしますか？`)) {
-        response = await register(true);
-        data = await response.json();
-      } else if (response.status === 409 && data.conflict) {
-        setRegistrationMessage("登録をキャンセルしました。");
+      // 2. 登録する。確認が要るときは、本人に確かめてから送り直す
+      let confirmed: RegistrationConfirmation[] = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const response = await fetch("/api/register-log", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId, draft, mediaIds, confirmed }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 409 && Array.isArray(data.confirmations)) {
+          if (!window.confirm(confirmationMessage(data.confirmations, draft.slug))) {
+            setRegistrationMessage("登録をキャンセルしました（下書きは保存されています）。");
+            return;
+          }
+          confirmed = [...new Set([...confirmed, ...data.confirmations])];
+          continue;
+        }
+        if (!response.ok) throw new Error(data.error ?? "サイトへの登録に失敗しました");
+        setRegistrationMessage(`✓ サイトに登録しました：${data.file}`);
+        closeDraftEditor();
         return;
       }
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "サイトへの登録に失敗しました");
-      }
-
-      setRegistrationMessage(`✓ サイトに登録しました：${data.file}`);
-      setLogDraft(null);
+      throw new Error("確認が続いたため、登録を止めました。もう一度「登録」を押してください");
     } catch (error) {
       setRegistrationMessage(
         error instanceof Error ? error.message : "サイトへの登録に失敗しました",
       );
     } finally {
+      registeringRef.current = false;
       setIsRegisteringLog(false);
-    }
-  };
-
-  // メディアを追加
-  const handleAddMedia = async () => {
-    if (!activeSession || sessionActionRunningRef.current) return;
-
-    sessionActionRunningRef.current = true;
-    setIsAddingMedia(true);
-    setMediaMessage("");
-    setInstagramMessage("");
-
-    try {
-      const response = await fetch("/api/add-log-media", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          slug: activeSession.slug,
-          logType: activeSession.logType,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "通信エラーが発生しました");
-      }
-
-      setMediaMessage(`✓ ${data.media.length}件のメディアを追加しました`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "不明なエラー";
-      setMediaMessage(message === "ログが登録されていません" || message === "追加する画像がありません"
-        ? message
-        : `メディアの追加に失敗しました：${message}`);
-    } finally {
-      setIsAddingMedia(false);
-      sessionActionRunningRef.current = false;
+      void loadDraftStatus(sessionId);
     }
   };
 
@@ -1117,7 +1215,6 @@ export default function Home() {
     sessionActionRunningRef.current = true;
     setIsPostingInstagram(true);
     setInstagramMessage("");
-    setMediaMessage("");
 
     try {
       const response = await fetch("/api/post-instagram", {
@@ -1424,6 +1521,8 @@ export default function Home() {
                   {" "}
                   <select
                     value={activeSession.logType}
+                    disabled={isRegistrationLocked}
+                    title={isRegistrationLocked ? "登録済みのため変えられません" : undefined}
                     onChange={(event) => {
                       const logType = event.target.value as
                         | "work"
@@ -1457,6 +1556,8 @@ export default function Home() {
                       );
                     }}
                     placeholder="slug"
+                    readOnly={isRegistrationLocked}
+                    title={isRegistrationLocked ? "登録済みのため変えられません" : undefined}
                     className="w-48 rounded-md border border-zinc-300 px-3 py-1 text-sm outline-none focus:border-zinc-500"
                   />{" "}
                 </div>
@@ -1473,23 +1574,39 @@ export default function Home() {
                   写真 {activeSessionMedia.length}
                 </button>
               )}
-              <button
-                onClick={handleGenerateLog}
-                disabled={isGeneratingLog || !activeSession || !activeSession.messages.some((message) => message.content.trim() !== "")}
-                className="hidden rounded-xl border border-zinc-300 px-4 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 md:block"
-              >
-                {isGeneratingLog ? "生成中…" : "ログを生成"}
-              </button>
-              <button type="button" onClick={handleAddMedia} disabled={!activeSession || isAddingMedia || isPostingInstagram} className="hidden md:block rounded-xl border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40">
-                {isAddingMedia ? "追加中…" : "メディアを追加"}
-              </button>
-              <button type="button" onClick={handlePostInstagram} disabled={!activeSession || isAddingMedia || isPostingInstagram} className="hidden md:block rounded-xl border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40">
+              {activeDraftStatus?.hasDraft ? (
+                <button
+                  type="button"
+                  onClick={() => void handleOpenDraft()}
+                  disabled={isOpeningDraft || !activeSession}
+                  className="hidden rounded-xl border border-zinc-300 px-4 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 md:block"
+                >
+                  {isOpeningDraft ? "開いています…" : "下書きを開く"}
+                </button>
+              ) : activeDraftStatus === undefined && activeSessionId !== null && draftStatusErrors[activeSessionId] ? (
+                <div role="alert" className="hidden items-center gap-2 text-sm text-red-700 md:flex">
+                  <span>下書きを読めませんでした</span>
+                  <button type="button" onClick={() => void loadDraftStatus(activeSessionId)} className="rounded-xl border border-zinc-300 px-3 py-2 text-sm text-zinc-900 hover:bg-zinc-100">
+                    もう一度読む
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleGenerateLog}
+                  disabled={isGeneratingLog || !activeSession || activeDraftStatus === undefined}
+                  className="hidden rounded-xl border border-zinc-300 px-4 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 md:block"
+                >
+                  {isGeneratingLog ? "生成中…" : "ログを生成"}
+                </button>
+              )}
+              <button type="button" onClick={handlePostInstagram} disabled={!activeSession || isPostingInstagram} className="hidden md:block rounded-xl border border-zinc-300 px-3 py-2 text-sm hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40">
                 {isPostingInstagram ? "Instagram投稿中…" : "Instagram投稿"}
               </button>
             </div>
           </div>{" "}
-          {registrationMessage && !logDraft && <p role="alert" className="mx-auto mt-2 max-w-3xl text-sm text-red-700">{registrationMessage}</p>}
-          {(mediaMessage || instagramMessage) && <div role={mediaMessage.startsWith("✓") || instagramMessage.startsWith("✓") ? "status" : "alert"} className="mx-auto mt-2 max-w-3xl space-y-1 text-sm"><p>{mediaMessage}</p><p>{instagramMessage}</p></div>}
+          {registrationMessage && !logDraft && <p role={registrationMessage.startsWith("✓") ? "status" : "alert"} className={`mx-auto mt-2 max-w-3xl text-sm ${registrationMessage.startsWith("✓") ? "text-green-700" : "text-red-700"}`}>{registrationMessage}</p>}
+          {instagramMessage && <div role={instagramMessage.startsWith("✓") ? "status" : "alert"} className="mx-auto mt-2 max-w-3xl space-y-1 text-sm"><p>{instagramMessage}</p></div>}
         </header>
         {/* メッセージ */}
         <div
@@ -1560,14 +1677,13 @@ export default function Home() {
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-3 md:p-6" role="presentation">
           <section role="dialog" aria-modal="true" aria-labelledby="log-editor-title" className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
             <header className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
-              <div><h2 id="log-editor-title" className="text-lg font-semibold">ログ内容の確認・編集</h2><p className="text-sm text-zinc-500">内容を確認してからサイトに登録できます。</p></div>
-              <button type="button" onClick={() => { setLogDraft(null); setRegistrationMessage(""); }} className="rounded-lg px-3 py-2 text-sm hover:bg-zinc-100">閉じる</button>
+              <div><h2 id="log-editor-title" className="text-lg font-semibold">ログ内容の確認・編集</h2><p className="text-sm text-zinc-500">「登録」を押すと、下書きを保存してからサイトに登録します。</p></div>
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="text-sm font-medium">ログ種別<select value={logDraft.type} onChange={e => changeDraftType(e.target.value as LogType)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2">{(["work", "experience", "development"] as const).map(type => <option key={type}>{type}</option>)}</select></label>
+                <label className="text-sm font-medium">ログ種別<select value={logDraft.type} disabled={isRegistrationLocked} onChange={e => changeDraftType(e.target.value as LogType)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2 disabled:bg-zinc-100">{(["work", "experience", "development"] as const).map(type => <option key={type}>{type}</option>)}</select></label>
                 <label className="text-sm font-medium">カテゴリ<select value={logDraft.category} onChange={e => changeDraftCategory(e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2">{LOG_CATEGORIES[logDraft.type].map(category => <option key={category}>{category}</option>)}</select></label>
-                <label className="text-sm font-medium">slug<input value={logDraft.slug} onChange={e => updateDraft("slug", e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" /></label>
+                <div className="sm:col-span-2"><SeriesPicker logType={logDraft.type} category={logDraft.category} slug={logDraft.slug} seriesKind={draftSeriesKind} suggestion={draftSuggestion} locked={isRegistrationLocked} onSelect={(slug, kind, auto) => { updateDraft("slug", slug); setDraftSeriesKind(kind); if (auto) setDraftBaseline(baseline => withAutoSelectedSlug(baseline, slug, kind)); }} /></div>
                 <label className="text-sm font-medium">作成日<input type="date" value={logDraft.createdAt} onChange={e => updateDraft("createdAt", e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" /></label>
                 <label className="text-sm font-medium sm:col-span-2">タイトル<input value={logDraft.title} onChange={e => updateDraft("title", e.target.value)} className="mt-1 block w-full rounded-lg border border-zinc-300 p-2" /></label>
               </div>
@@ -1579,9 +1695,10 @@ export default function Home() {
               {logDraft.type === "development" && <ArrayEditor title="手順" items={(logDraft.steps as string[]) ?? []} onChange={items => updateDraft("steps", items)} />}
               {logDraft.type === "development" && <ArrayEditor title="実行内容" items={(logDraft.execution as { title: string; body: string }[]).map(x => `${x.title}\n${x.body}`)} onChange={items => updateDraft("execution", items.map(item => { const [title = "", ...body] = item.split("\n"); return { title, body: body.join("\n") }; }))} />}
               <RelatedEditor items={logDraft.related} onChange={items => updateDraft("related", items)} />
+              <MediaPicker media={activeSessionMedia} selected={draftMediaIds} onChange={setDraftMediaIds} disabled={isRegisteringLog} />
               {registrationMessage && <p role="status" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{registrationMessage}</p>}
             </div>
-            <footer className="flex justify-end gap-3 border-t border-zinc-200 px-5 py-4"><button type="button" onClick={() => { setLogDraft(null); setRegistrationMessage(""); }} disabled={isRegisteringLog} className="rounded-lg border border-zinc-300 px-4 py-2 text-sm">破棄して閉じる</button><button type="button" onClick={handleRegisterLog} disabled={isRegisteringLog} className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{isRegisteringLog ? "登録中…" : "サイトに登録"}</button></footer>
+            <footer className="flex flex-wrap justify-end gap-3 border-t border-zinc-200 px-5 py-4"><button type="button" onClick={() => void handleRegenerateLog()} disabled={isRegisteringLog || isRegeneratingLog} className="mr-auto rounded-lg border border-zinc-300 px-4 py-2 text-sm disabled:opacity-50">{isRegeneratingLog ? "作り直し中…" : "AIで作り直す"}</button><button type="button" onClick={handleCancelDraft} disabled={isRegisteringLog || isRegeneratingLog} className="rounded-lg border border-zinc-300 px-4 py-2 text-sm disabled:opacity-50">キャンセル</button><button type="button" onClick={() => void handleRegisterLog()} disabled={isRegisteringLog || isRegeneratingLog} className="rounded-lg bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{isRegisteringLog ? "登録中…" : "登録"}</button></footer>
           </section>
         </div>
       )}
